@@ -121,7 +121,20 @@ export function lockTrait(vault: VaultEntry[], span: string, general: string): V
   if (hit) return hit;
   const e: VaultEntry = { real: clean, alias: nextAlias(vault, 'trait'), kind: 'trait', general: safeGeneral(clean, general) };
   vault.push(e);
+  // the core of a description travels on its own ("the records room of the Panama City office" -> "records room"),
+  // so it is locked too, and preflight blocks it in every other claim
+  const core = traitCore(clean);
+  if (core && core.toLowerCase() !== clean.toLowerCase() && worthStriking(core, vault) && !vault.some(v => v.real.toLowerCase() === core.toLowerCase())) {
+    vault.push({ real: core, alias: nextAlias(vault, 'trait'), kind: 'trait', general: e.general });
+  }
   return e;
+}
+
+/** "the records room of the Panama City office" -> "records room"; "the night-shift dispatcher since 2009" -> "night-shift dispatcher". */
+export function traitCore(span: string): string | null {
+  let s = span.trim().replace(/^(?:the|a|an|her|his|their|its)\s+/i, '');
+  s = s.split(/\s+(?:of|at|in|on|for|from|since|until|with|who|which|that|between)\s+/i)[0].replace(/[,.;:]+$/, '').trim();
+  return s.length >= 6 && /\s/.test(s) ? s : null;
 }
 
 /** Tenure ("from 2011 until the end", "since 2009") narrows who a source can be. */
@@ -149,7 +162,14 @@ export function scrubText(text: string, vault: VaultEntry[]): string {
   let out = text;
   // a trait can hold a name or a phone number, so it goes first and goes whole
   const traits = vault.filter(v => v.kind === 'trait').sort((a, b) => b.real.length - a.real.length);
-  for (const t of traits) out = out.replace(new RegExp(pattern(t.real), 'gi'), t.general ?? GENERIC);
+  for (const t of traits) {
+    // swallow a leading article so "The records room" becomes "A section of the office", not "The a section..."
+    out = out.replace(new RegExp(`(\\b(?:the|a|an)\\s+)?${pattern(t.real)}`, 'gi'), (m: string, art?: string) => {
+      const g = t.general ?? GENERIC;
+      const lead = art ?? m;
+      return /^[A-Z]/.test(lead) ? g[0].toUpperCase() + g.slice(1) : g;
+    });
+  }
   // contacts before names, so a name inside an email address cannot split it
   out = out.replace(EMAIL, m => lock(vault, m, 'contact').alias);
   out = out.replace(PHONE, m => (digits(m) >= 9 ? lock(vault, m, 'contact').alias : m));

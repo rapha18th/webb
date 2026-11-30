@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lock, lockTrait, locateSpan, safeGeneral, urlCarries, searchable, strikeByRule, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
+import { lock, lockTrait, locateSpan, safeGeneral, urlCarries, searchable, strikeByRule, traitCore, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
 import type { Arc, VaultEntry } from '../src/shared/types.ts';
 
 let pass = 0;
@@ -94,7 +94,7 @@ t('a trait that contains a name is replaced whole', () => {
   const v: VaultEntry[] = [];
   lock(v, 'Lucia Arbelaez', 'source');
   lockTrait(v, 'Lucia, the records clerk since 2011', 'a former employee');
-  assert.equal(scrubText('Lucia, the records clerk since 2011, said so.', v), 'a former employee, said so.');
+  assert.equal(scrubText('Lucia, the records clerk since 2011, said so.', v), 'A former employee, said so.');
 });
 
 t('tiny spans are refused', () => {
@@ -174,8 +174,19 @@ t('code strikes tenure in claims about the source, whatever Nano missed', () => 
   lockTrait(v, 'Lucia Arbelaez worked in the records room of the Panama City office', 'a staff member');
   const claim = 'Lucia Arbelaez worked in the records room of the Panama City office from 2011 until the end.';
   assert.deepEqual(strikeByRule(claim, v), ['from 2011 until the end']);
-  assert.equal(scrubText(claim, v), 'a staff member for some time.');
+  assert.equal(scrubText(claim, v), 'A staff member for some time.');
   assert.deepEqual(strikeByRule('The office closed on 31 January 2018, after operating since 1977.', v), [], 'claims not about the source keep their dates');
+});
+
+t('the core of a struck description is locked too, everywhere it travels', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Lucia Arbelaez', 'source');
+  lockTrait(v, 'the records room of the Panama City office', 'a section of the office');
+  const s = scrubText('The records room kept a paper log of every box that left the building.', v);
+  assert.equal(s, 'A section of the office kept a paper log of every box that left the building.');
+  assert.throws(() => preflight('{"t":"the records room kept a log"}', v), AirlockBreach);
+  assert.equal(traitCore('the night-shift dispatcher since 2009'), 'night-shift dispatcher');
+  assert.equal(traitCore('the clerk'), null);
 });
 
 t('Strike never takes names or what the claim is about', () => {
