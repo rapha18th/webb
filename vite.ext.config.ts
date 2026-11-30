@@ -3,7 +3,10 @@ import { resolve } from 'node:path';
 
 export default defineConfig(({ mode }) => ({
   // restricted Firebase key from .env.local (not committed); see README
-  define: { __WEBB_KEY__: JSON.stringify(loadEnv(mode, process.cwd(), 'WEBB_').WEBB_EXT_KEY ?? '') },
+  define: {
+    __WEBB_KEY__: JSON.stringify(loadEnv(mode, process.cwd(), 'WEBB_').WEBB_EXT_KEY ?? ''),
+    __WEBB_APPCHECK__: JSON.stringify({ debug: loadEnv(mode, process.cwd(), 'WEBB_').WEBB_APPCHECK_DEBUG }),
+  },
   publicDir: 'public-ext',
   build: {
     outDir: 'dist-ext',

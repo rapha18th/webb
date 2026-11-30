@@ -82,3 +82,15 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; margin: 0; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn.small { padding: 2px 7px; font-size: 11px; font-weight: 500; }
 .btn.ghost { border-color: var(--rule); }
+
+/* corroboration */
+.check { margin-top: 6px; padding: 6px 8px; font-size: 12.5px; border-left: 3px solid var(--rule); background: var(--paper-2); }
+.check .verdict { font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; }
+.check.v-contradicted { border-left-color: var(--red); }
+.check.v-contradicted .verdict { color: var(--red); }
+.check.v-supported { border-left-color: var(--green); }
+.check.v-supported .verdict { color: var(--green); }
+.check .cites { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font: 11px var(--mono); }
+.check .cites a { color: var(--ink-2); }
+.badge.v-contradicted { color: var(--red); border-color: currentColor; }
+.badge.v-supported { color: var(--green); border-color: currentColor; }

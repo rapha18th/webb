@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { initializeAppCheck, CustomProvider, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import {
   getAI,
   getGenerativeModel,
@@ -7,6 +8,7 @@ import {
   Schema,
   ThinkingLevel,
   type GenerativeModel,
+  type Tool,
   type ObjectSchema,
 } from 'firebase/ai';
 import { firebaseConfig, CLOUD_MODEL } from './config';
@@ -24,6 +26,17 @@ import { firebaseConfig, CLOUD_MODEL } from './config';
 }
 
 export const app = initializeApp(firebaseConfig);
+
+// Firebase AI Logic is App Check enforced. The viewer proves itself with reCAPTCHA Enterprise. The extension
+// cannot load reCAPTCHA under MV3, so it uses a registered debug token, which the contest rules accept.
+declare const __WEBB_APPCHECK__: { debug?: string; site?: string };
+if (__WEBB_APPCHECK__.debug) (globalThis as any).FIREBASE_APPCHECK_DEBUG_TOKEN = __WEBB_APPCHECK__.debug;
+initializeAppCheck(app, {
+  provider: __WEBB_APPCHECK__.site
+    ? new ReCaptchaEnterpriseProvider(__WEBB_APPCHECK__.site)
+    : new CustomProvider({ getToken: () => Promise.reject(new Error('App Check debug token missing')) }),
+  isTokenAutoRefreshEnabled: true,
+});
 const ai = getAI(app, { backend: new AgentPlatformBackend('global') });
 
 const LM_OPTS = {
@@ -64,7 +77,7 @@ export async function warmNano(onProgress?: (p: number) => void) {
   s.destroy?.();
 }
 
-function model(mode: InferenceMode, think: 'LOW' | 'HIGH', schema?: ObjectSchema, jsonSchema?: object): GenerativeModel {
+function model(mode: InferenceMode, think: 'LOW' | 'HIGH', schema?: ObjectSchema, jsonSchema?: object, tools?: Tool[]): GenerativeModel {
   return getGenerativeModel(ai, {
     mode,
     onDeviceParams: {
@@ -73,12 +86,25 @@ function model(mode: InferenceMode, think: 'LOW' | 'HIGH', schema?: ObjectSchema
     },
     inCloudParams: {
       model: CLOUD_MODEL,
+      tools,
       generationConfig: {
         ...(schema ? { responseMimeType: 'application/json', responseSchema: schema } : {}),
         thinkingConfig: { thinkingLevel: ThinkingLevel[think] as any },
       },
     },
   });
+}
+
+/** Vertex returns 429 when several calls land at once; back off and try again rather than fail the step. */
+async function retry<T>(f: () => Promise<T>, tries = 4): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await f();
+    } catch (e: any) {
+      if (i >= tries - 1 || !/429|resource exhausted/i.test(String(e?.message ?? e))) throw e;
+      await new Promise(r => setTimeout(r, 2000 * 2 ** i));
+    }
+  }
 }
 
 function within<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -93,10 +119,10 @@ async function run<T>(m: GenerativeModel, prompt: string, parse: (s: string) => 
   const t0 = performance.now();
   let r;
   try {
-    r = await within(m.generateContent(prompt), fallback ? 45000 : 180000);
+    r = await within(retry(() => m.generateContent(prompt)), fallback ? 45000 : 180000);
   } catch (e) {
     if (!fallback) throw e;
-    r = await within(fallback.generateContent(prompt), 120000);
+    r = await within(retry(() => fallback.generateContent(prompt)), 120000);
   }
   const ms = Math.round(performance.now() - t0);
   const where = (r.response.inferenceSource ?? 'in_cloud') as Where;
@@ -229,4 +255,107 @@ ${scrubbedJson.slice(0, 9000)}
 
 QUESTION: ${question}`;
   return run(desk, prompt, s => s.trim(), deskCloud);
+}
+
+/* ---------- Strike (Nano): generalise phrases that could identify a protected source ---------- */
+
+export interface Strike {
+  id: string;
+  span: string;
+  general: string;
+}
+
+const STRIKE_JSON = {
+  type: 'object',
+  properties: {
+    strikes: {
+      type: 'array',
+      maxItems: 12,
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string' }, span: { type: 'string' }, general: { type: 'string' } },
+        required: ['id', 'span', 'general'],
+      },
+    },
+  },
+  required: ['strikes'],
+};
+
+const localStrike = model(InferenceMode.ONLY_ON_DEVICE, 'LOW', undefined, STRIKE_JSON);
+
+export function strikePrompt(claims: { id: string; text: string }[]) {
+  return `You protect a confidential source. Names are already hidden as tokens like [SOURCE_A].
+A description can still identify the source: a job title or role, how long they worked somewhere, a team or room, their age, a relative, or an event only they witnessed.
+For each claim, copy every such phrase EXACTLY as written into "span", and give a vague replacement in "general".
+Keep company names, places, dates, amounts and public facts. Do not strike them.
+
+Example claim n1: "[SOURCE_A], the night-shift dispatcher since 2009, saw the trucks leave."
+Example output: {"strikes":[{"id":"n1","span":"the night-shift dispatcher since 2009","general":"a staff member"}]}
+
+Example claim n2: "Acme Ltd filed its accounts on 3 May 2017."
+Example output: {"strikes":[]}
+
+Claims:
+${claims.map(c => `${c.id}: "${c.text}"`).join('\n')}
+
+Return JSON only.`;
+}
+
+/** ONLY_ON_DEVICE. Protected text never reaches a cloud model; without Nano this throws and nothing is sent. */
+export function strike(claims: { id: string; text: string }[]) {
+  return run(localStrike, strikePrompt(claims), s => json<{ strikes: Strike[] }>(s).strikes ?? []);
+}
+
+/* ---------- Corroborate (cloud + Google Search, scrubbed claim only) ---------- */
+
+export type Verdict = 'supported' | 'contradicted' | 'no record';
+
+export interface Check {
+  verdict: Verdict;
+  note: string;
+  sources: { uri: string; title: string }[];
+  queries: string[];
+  entryPoint?: string;
+  ms: number;
+  at: number;
+  sent: string;
+}
+
+const searcher = model(InferenceMode.ONLY_IN_CLOUD, 'LOW', undefined, undefined, [{ googleSearch: {} }]);
+
+export function corroboratePrompt(claim: string, date?: string, context: string[] = []) {
+  return `Search the public web for records that confirm or contradict this claim from a reporter's notes.
+Tokens like [SOURCE_A] stand for a protected person. Never try to find out who they are. Search only for the events, organisations, places and dates.
+
+${context.length ? `CONTEXT, public pages the reporter is working from (use them to know which organisation and place the claim is about):\n${context.map(c => `- ${c}`).join('\n')}\n\n` : ''}CLAIM: ${claim}${date ? `\nDATE GIVEN: ${date}` : ''}
+
+Answer in plain text. First line exactly one of:
+VERDICT: SUPPORTED
+VERDICT: CONTRADICTED
+VERDICT: NO RECORD
+Then one or two sentences naming what the public record says, with its date.`;
+}
+
+export async function corroborate(claim: string, date?: string, context: string[] = []): Promise<Check> {
+  const sent = corroboratePrompt(claim, date, context);
+  const t0 = performance.now();
+  const r = await within(retry(() => searcher.generateContent(sent)), 150000);
+  const ms = Math.round(performance.now() - t0);
+  const text = r.response.text().trim();
+  const m = text.match(/VERDICT:\s*(SUPPORTED|CONTRADICTED|NO RECORD)/i);
+  const g = r.response.candidates?.[0]?.groundingMetadata;
+  const sources = (g?.groundingChunks ?? [])
+    .map(c => c.web)
+    .filter((w): w is NonNullable<typeof w> => !!w?.uri)
+    .map(w => ({ uri: w.uri!, title: w.title || w.domain || new URL(w.uri!).hostname }));
+  return {
+    verdict: (m ? m[1].toLowerCase() : 'no record') as Verdict,
+    note: text.replace(/^[\s\S]*?VERDICT:[^\n]*\n?/i, '').trim(),
+    sources: sources.filter((s, i) => sources.findIndex(x => x.uri === s.uri) === i).slice(0, 5),
+    queries: g?.webSearchQueries ?? [],
+    entryPoint: g?.searchEntryPoint?.renderedContent,
+    ms,
+    at: Date.now(),
+    sent,
+  };
 }

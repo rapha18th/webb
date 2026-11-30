@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lock, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
+import { lock, lockTrait, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
 import type { Arc, VaultEntry } from '../src/shared/types.ts';
 
 let pass = 0;
@@ -80,4 +80,26 @@ t('timestamps are not phone numbers, but phone strings still are', () => {
   preflight(JSON.stringify({ createdAt: 1796038072962, n: [{ at: 1796038072962 }] }), []);
   assert.throws(() => preflight(JSON.stringify({ t: 'call 1796038072962' }), []), AirlockBreach);
 });
+t('a struck trait leaves as its generalisation and preflight guards it', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Lucia Arbelaez', 'source');
+  lockTrait(v, 'worked in the records room of the Panama City office from 2011', 'worked at the firm');
+  const s = scrubText('Lucia Arbelaez worked in the records room of the Panama City office from 2011 until the end.', v);
+  assert.equal(s, '[SOURCE_A] worked at the firm until the end.');
+  preflight(JSON.stringify({ t: s }), v);
+  assert.throws(() => preflight('{"t":"she Worked in the Records Room of the Panama City office from 2011"}', v), AirlockBreach);
+});
+
+t('a trait that contains a name is replaced whole', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Lucia Arbelaez', 'source');
+  lockTrait(v, 'Lucia, the records clerk since 2011', 'a former employee');
+  assert.equal(scrubText('Lucia, the records clerk since 2011, said so.', v), 'a former employee, said so.');
+});
+
+t('tiny spans are refused', () => {
+  const v: VaultEntry[] = [];
+  assert.equal(lockTrait(v, 'the', 'x'), null);
+});
+
 console.log(`${pass} passed`);

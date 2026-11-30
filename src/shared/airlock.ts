@@ -43,6 +43,7 @@ export function nextAlias(vault: VaultEntry[], kind: VaultEntry['kind']): string
   if (kind === 'source') return `[SOURCE_${LETTERS[n % 26]}${n >= 26 ? Math.floor(n / 26) : ''}]`;
   if (kind === 'person') return `[PERSON_${n + 1}]`;
   if (kind === 'contact') return `[CONTACT_${n + 1}]`;
+  if (kind === 'trait') return `[TRAIT_${n + 1}]`;
   return `[DOC_${n + 1}]`;
 }
 
@@ -55,15 +56,32 @@ export function lock(vault: VaultEntry[], real: string, kind: VaultEntry['kind']
   return e;
 }
 
-/** Replace vault entries, then any contact detail the patterns catch. Mutates vault for new contacts. */
+/**
+ * Lock a description that could identify a source ("the records clerk since 2011"). It leaves the device as its
+ * generalisation ("a former employee"), and preflight treats the original exactly like a name.
+ */
+export function lockTrait(vault: VaultEntry[], span: string, general: string): VaultEntry | null {
+  const clean = span.trim();
+  if (clean.length < 6) return null;
+  const hit = vault.find(v => v.real.toLowerCase() === clean.toLowerCase());
+  if (hit) return hit;
+  const e: VaultEntry = { real: clean, alias: nextAlias(vault, 'trait'), kind: 'trait', general: general.trim() || 'a person' };
+  vault.push(e);
+  return e;
+}
+
+/** Contacts first, then traits, then names. Mutates vault for new contacts. */
 export function scrubText(text: string, vault: VaultEntry[]): string {
   let out = text;
   // contact details first, whole, so a name inside an email address cannot split it
   out = out.replace(EMAIL, m => lock(vault, m, 'contact').alias);
   out = out.replace(PHONE, m => (digits(m) >= 9 ? lock(vault, m, 'contact').alias : m));
   out = out.replace(IBAN, m => lock(vault, m, 'contact').alias);
+  // traits before names, so a description that contains a name is replaced whole
+  const traits = vault.filter(v => v.kind === 'trait').sort((a, b) => b.real.length - a.real.length);
+  for (const t of traits) out = out.replace(new RegExp(esc(t.real), 'gi'), t.general ?? 'a person');
   const pairs: [string, string][] = [];
-  for (const v of vault) for (const n of needles(v)) pairs.push([n, v.alias]);
+  for (const v of vault) if (v.kind !== 'trait') for (const n of needles(v)) pairs.push([n, v.alias]);
   pairs.sort((a, b) => b[0].length - a[0].length);
   for (const [needle, alias] of pairs) {
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc(needle)}(?![\\p{L}\\p{N}])`, 'giu'), alias);

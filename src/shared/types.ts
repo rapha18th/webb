@@ -17,12 +17,23 @@ export interface ArcNode {
   date?: string;
   at: number;
   why?: string;
+  /** set by Corroborate: what the public web says about this claim */
+  check?: {
+    verdict: 'supported' | 'contradicted' | 'no record';
+    note: string;
+    sources: { uri: string; title: string }[];
+    queries: string[];
+    ms: number;
+    at: number;
+  };
 }
 
 export interface VaultEntry {
   real: string;
   alias: string;
-  kind: 'source' | 'person' | 'contact' | 'document';
+  kind: 'source' | 'person' | 'contact' | 'document' | 'trait';
+  /** trait only: what leaves the device in place of `real` */
+  general?: string;
 }
 
 export interface Contradiction {

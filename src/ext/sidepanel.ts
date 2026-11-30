@@ -1,8 +1,8 @@
 import '../shared/style.css';
 import './panel.css';
 import type { Arc, ArcNode, Dossier, Synthesis, VaultEntry } from '../shared/types';
-import { isProtectedUrl, lock, scrubArc, preflight, rehydrate, scrubText, AirlockBreach } from '../shared/airlock';
-import { extract, synthesize, nanoStatus, warmNano, type NanoState } from '../shared/ai';
+import { isProtectedUrl, lock, lockTrait, scrubArc, preflight, rehydrate, scrubText, AirlockBreach } from '../shared/airlock';
+import { extract, synthesize, nanoStatus, warmNano, strike, corroborate, corroboratePrompt, type NanoState } from '../shared/ai';
 import { renderArc, h, brief, fmtTime, rich } from '../shared/render';
 import { publish } from '../shared/store';
 import { CLOUD_MODEL, VIEWER_ORIGIN } from '../shared/config';
@@ -11,8 +11,18 @@ import { deadTerms, matchDead, type DeadFp } from './guard';
 /* ---------------- state (on this device only) ---------------- */
 
 interface Wire {
-  local?: { title: string; excerpt: string; locked: string[]; where: string; ms: number; at: number; prot: boolean };
+  local?: {
+    title: string;
+    excerpt: string;
+    locked: string[];
+    struck?: { span: string; general: string }[];
+    where: string;
+    ms: number;
+    at: number;
+    prot: boolean;
+  };
   cloud?: { payload: string; bytes: number; ms: number; at: number; ok: boolean; blocked?: string[]; where: string };
+  searches?: { id: string; sent: string; queries: string[]; sources: { uri: string; title: string }[]; ms: number; verdict: string; entryPoint?: string }[];
 }
 
 let arc: Arc = { lens: 'investigation', sources: [], nodes: [] };
@@ -74,6 +84,7 @@ function render() {
   if (view === 'wire') renderWire();
   if (view === 'vault') renderVault();
   $('audit').toggleAttribute('disabled', !arc.nodes.length);
+  $('corroborate').toggleAttribute('disabled', !arc.nodes.length);
   $('publish').toggleAttribute('disabled', !arc.nodes.length);
   $('export').toggleAttribute('disabled', !arc.nodes.length);
   $('latest').replaceChildren(
@@ -96,6 +107,7 @@ function renderArcView() {
         src && !src.protected
           ? h('button', { class: 'btn small ghost', onclick: () => chrome.tabs.create({ url: src.url }) }, 'Open')
           : null,
+        h('button', { class: 'btn small ghost', onclick: () => checkNodes([n]) }, 'Check web'),
         n.kind === 'deadend'
           ? h('button', { class: 'btn small ghost', onclick: () => setDead(n, null) }, 'Revive')
           : h('button', { class: 'btn small ghost', onclick: () => askDead(n, el) }, 'Dead end'),
@@ -161,6 +173,10 @@ function renderWire() {
             const v = vault.find(x => x.alias === a);
             return h('li', {}, h('span', { class: 'real' }, v?.real ?? '?'), h('span', { class: 'arrow' }, '→'), h('code', {}, a));
           })),
+          L.struck?.length ? h('p', { class: 'wsub' }, 'Struck by Nano: could identify the source') : null,
+          L.struck?.length
+            ? h('ul', { class: 'struck' }, ...L.struck.map(s => h('li', {}, h('s', {}, s.span), h('span', { class: 'arrow' }, '→'), h('em', {}, s.general))))
+            : null,
         )
       : h('p', { class: 'empty' }, 'Capture a tab to see what Nano read.'),
   );
@@ -181,9 +197,37 @@ function renderWire() {
           ),
           h('pre', { class: 'payload' }, rich(C.payload, { mode: 'remote' })),
         )
-      : h('p', { class: 'empty' }, 'Nothing has left this device yet.'),
+      : wire.searches?.length
+        ? null
+        : h('p', { class: 'empty' }, 'Nothing has left this device yet.'),
+    wire.searches?.length ? h('p', { class: 'wsub' }, 'Web searches by the cloud') : null,
+    ...(wire.searches ?? []).map(s =>
+      h(
+        'div',
+        { class: 'search' },
+        h('div', { class: 'wmeta' }, h('span', { class: 'badge cloud' }, `${s.id} · search · ${s.ms} ms`), h('span', { class: 'badge v-' + s.verdict.replace(' ', '-') }, s.verdict)),
+        h('pre', { class: 'payload' }, rich(s.sent.split('\n').find(l => l.startsWith('CLAIM:')) ?? '', { mode: 'remote' })),
+        s.queries.length
+          ? h(
+              'ul',
+              { class: 'queries' },
+              ...s.queries.slice(0, 6).map(q => h('li', {}, h('code', {}, q))),
+              s.queries.length > 6 ? h('li', { class: 'more' }, `and ${s.queries.length - 6} more searches`) : null,
+            )
+          : null,
+        entry(s.entryPoint),
+      ),
+    ),
   );
   root.append(h('div', { class: 'split' }, left, right));
+}
+
+/** Google Search grounding asks for its search suggestions to be shown as served; keep their styles boxed in. */
+function entry(html?: string) {
+  if (!html) return null;
+  const host = h('div', { class: 'entry' });
+  host.attachShadow({ mode: 'open' }).innerHTML = html;
+  return host;
 }
 
 function badge(where: string, ms: number) {
@@ -225,7 +269,7 @@ function renderVault() {
           {},
           h('code', {}, v.alias),
           h('span', { class: 'real' }, v.real),
-          h('span', { class: 'kind' }, v.kind),
+          h('span', { class: 'kind' }, v.kind === 'trait' ? `sent as “${v.general}”` : v.kind),
           h(
             'button',
             {
@@ -304,10 +348,30 @@ async function capture() {
       if (!c.text?.trim()) continue;
       arc.nodes.push({ id: 'n' + ++n, sourceId: sid, kind: 'claim', text: c.text.trim(), date: c.date?.trim() || undefined, at: Date.now() });
     }
+    // Strike: Nano finds descriptions that could still identify the source, on this device only.
+    const fresh = arc.nodes.filter(z => z.sourceId === sid);
+    const struck: { span: string; general: string }[] = [];
+    let strikeNote = '';
+    if (prot && fresh.length) {
+      status(`Nano is striking anything that could identify the source…`);
+      try {
+        const sr = await strike(fresh.map(z => ({ id: z.id, text: z.text })));
+        for (const s of sr.value) {
+          const node = fresh.find(z => z.id === s.id);
+          // only exact quotes from the claim are accepted; Nano cannot invent what gets locked
+          if (!node || !s.span || !node.text.includes(s.span)) continue;
+          if (lockTrait(vault, s.span, s.general)) struck.push({ span: s.span, general: s.general });
+        }
+        strikeNote = struck.length ? ` · struck ${struck.length}` : ' · nothing struck: review before sending';
+      } catch {
+        strikeNote = ' · strike failed: review before sending';
+      }
+    }
     wire.local = {
       title: prot ? `${label} (protected)` : page.title,
       excerpt: page.text.slice(0, 700),
       locked: [...new Set(locked)],
+      struck,
       where: r.where,
       ms: r.ms,
       at: Date.now(),
@@ -315,7 +379,7 @@ async function capture() {
     };
     ($('protect') as HTMLInputElement).checked = false;
     await save();
-    status(`${x.claims?.length ?? 0} ${lensWord('claim')}s from ${prot ? label : 'this page'} · ${r.where === 'on_device' ? 'on-device' : 'cloud'} ${r.ms} ms`, 'ok');
+    status(`${x.claims?.length ?? 0} ${lensWord('claim')}s from ${prot ? label : 'this page'} · ${r.where === 'on_device' ? 'on-device' : 'cloud'} ${r.ms} ms${strikeNote}`, struck.length || !prot ? 'ok' : 'err');
     render();
   } catch (e: any) {
     status(e?.message ?? String(e), 'err');
@@ -385,6 +449,83 @@ async function audit() {
   }
 }
 
+/* ---------------- corroborate (cloud + Google Search, scrubbed claims only) ---------------- */
+
+/** Run f over items with at most `n` in flight, keeping order. */
+async function pool<T, R>(items: T[], n: number, f: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await f(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
+/** Claims that rest on a protected source and have not been checked yet. */
+function needsCheck() {
+  const prot = new Set(arc.sources.filter(s => s.protected).map(s => s.id));
+  return arc.nodes.filter(n => prot.has(n.sourceId) && n.kind !== 'deadend' && !n.check).slice(0, 5);
+}
+
+async function checkNodes(nodes: ArcNode[]) {
+  if (!nodes.length) return status('Every claim from a protected source has been checked.', 'ok');
+  if (!navigator.onLine) return status('Offline. Corroboration needs the web.', 'err');
+  const btn = $('corroborate') as HTMLButtonElement;
+  btn.disabled = true;
+  let done = 0;
+  status(`Searching the public web for ${nodes.length} claim(s)…`);
+  // public pages already in the trail tell the search which organisation "the firm" is; they carry no source material
+  const context = arc.sources.filter(s => !s.protected).map(s => scrubText(s.title, vault)).slice(0, 4);
+  try {
+    const results = await pool(
+      nodes,
+      2,
+      async n => {
+        const claim = scrubText(n.text, vault);
+        const date = n.date ? scrubText(n.date, vault) : undefined;
+        // the exact prompt is preflighted, so the search can never carry a protected string
+        try {
+          preflight(corroboratePrompt(claim, date, context), vault);
+        } catch (e) {
+          return { n, err: e instanceof AirlockBreach ? `held: ${e.leaks.join(', ')}` : String(e) };
+        }
+        try {
+          const c = await corroborate(claim, date, context);
+          status(`Searching the public web… ${++done}/${nodes.length}`);
+          return { n, c };
+        } catch (e: any) {
+          return { n, err: e?.message ?? String(e) };
+        }
+      },
+    );
+    wire.searches = [];
+    let contra = 0;
+    for (const r of results) {
+      if (!('c' in r) || !r.c) continue;
+      const node = arc.nodes.find(x => x.id === r.n.id);
+      if (!node) continue;
+      const { entryPoint, sent, ...keep } = r.c;
+      node.check = keep;
+      if (r.c.verdict === 'contradicted') contra++;
+      wire.searches.push({ id: node.id, sent, queries: r.c.queries, sources: r.c.sources, ms: r.c.ms, verdict: r.c.verdict, entryPoint });
+    }
+    const errs = results.filter(r => 'err' in r && r.err);
+    await save();
+    status(
+      `Checked ${results.length - errs.length} claim(s) against the web · ${contra} contradicted${errs.length ? ` · ${errs.length} failed` : ''}`,
+      errs.length ? 'err' : 'ok',
+    );
+    render();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /* ---------------- publish ---------------- */
 
 async function doPublish() {
@@ -408,7 +549,11 @@ async function doPublish() {
       title: scrubText(title, vault),
       lens: scrubbed.lens,
       sources: scrubbed.sources,
-      nodes: scrubbed.nodes.map(n => ({ ...n, why: n.why ? scrubText(n.why, vault) : undefined })),
+      nodes: scrubbed.nodes.map(n => ({
+        ...n,
+        why: n.why ? scrubText(n.why, vault) : undefined,
+        check: n.check ? { ...n.check, note: scrubText(n.check.note, vault) } : undefined,
+      })),
       synthesis: syn,
       createdAt: Date.now(),
     };
@@ -499,6 +644,7 @@ async function boot() {
   $('audit').onclick = audit;
   $('publish').onclick = doPublish;
   $('export').onclick = doExport;
+  $('corroborate').onclick = () => checkNodes(needsCheck());
   $('lens').onclick = async () => {
     arc.lens = arc.lens === 'investigation' ? 'work' : 'investigation';
     await save();

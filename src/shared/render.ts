@@ -65,6 +65,22 @@ function nodeEl(n: ArcNode, src: SrcLite | undefined, o: RenderOpts, flags: { co
     ),
     h('p', { class: 'txt' }, rich(n.text, o)),
     n.why ? h('p', { class: 'why' }, 'Dead end: ', rich(n.why, o)) : null,
+    n.check
+      ? h(
+          'div',
+          { class: `check v-${n.check.verdict.replace(' ', '-')}` },
+          h('span', { class: 'verdict' }, n.check.verdict === 'no record' ? 'No public record' : `Public record ${n.check.verdict}`),
+          ' ',
+          rich(n.check.note, o),
+          n.check.sources.length
+            ? h(
+                'span',
+                { class: 'cites' },
+                ...n.check.sources.map((s, i) => h('a', { href: s.uri, target: '_blank', rel: 'noopener noreferrer', title: s.title }, `[${i + 1}] ${s.title}`)),
+              )
+            : null,
+        )
+      : null,
   );
   o.onNode?.(n, el);
   return el;

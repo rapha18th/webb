@@ -51,3 +51,11 @@ pre.raw { color: var(--ink); }
 .pairs .real { font-weight: 600; font-family: var(--serif); }
 .pairs code { font-size: 11px; }
 .arrow { color: var(--ink-2); }
+.struck { list-style: none; padding: 0; margin: 4px 0; font-size: 12px; }
+.struck li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; padding: 2px 0; }
+.struck s { text-decoration-color: var(--red); text-decoration-thickness: 2px; font-family: var(--serif); }
+.struck em { font-family: var(--serif); }
+.search { border-top: 1px dashed var(--rule); margin-top: 8px; padding-top: 6px; }
+.queries { list-style: none; padding: 0; margin: 4px 0; font-size: 11px; }
+.queries li::before { content: 'search: '; color: var(--ink-2); font: 10px var(--mono); }
+.entry { margin-top: 4px; }
