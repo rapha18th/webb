@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lock, lockTrait, locateSpan, safeGeneral, urlCarries, searchable, strikeByRule, traitCore, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
+import { lock, lockTrait, locateSpan, safeGeneral, urlCarries, searchable, strikeByRule, traitCore, traitCores, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
 import type { Arc, VaultEntry } from '../src/shared/types.ts';
 
 let pass = 0;
@@ -187,6 +187,18 @@ t('the core of a struck description is locked too, everywhere it travels', () =>
   assert.throws(() => preflight('{"t":"the records room kept a log"}', v), AirlockBreach);
   assert.equal(traitCore('the night-shift dispatcher since 2009'), 'night-shift dispatcher');
   assert.equal(traitCore('the clerk'), null);
+});
+
+t('a replacement that repeats the detail is refused, and verb-led spans still lock their core', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Lucia Arbelaez', 'source');
+  const span = 'worked in the records room of the Panama City office from 2011 until the end';
+  assert.equal(safeGeneral(span, 'worked in the records room'), 'a person with inside knowledge');
+  lockTrait(v, span, 'worked in the records room');
+  assert.ok(v.some(x => x.real === 'records room'));
+  const s = scrubText('The records room kept a paper log.', v);
+  assert.ok(!/records room/i.test(s), s);
+  assert.deepEqual(traitCores(span), ['records room']);
 });
 
 t('Strike never takes names or what the claim is about', () => {

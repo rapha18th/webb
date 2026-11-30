@@ -82,6 +82,11 @@ export function safeGeneral(span: string, general: string): string {
   const caps = (span.match(/\p{Lu}[\p{L}'-]+/gu) ?? []).map(w => w.toLowerCase());
   const words = new Set(g.toLowerCase().split(/[^\p{L}'-]+/u));
   if (caps.some(c => words.has(c))) return GENERIC;
+  // no meaningful word of the span may survive into its replacement ("worked in the records room" for
+  // "worked in the records room of the Panama City office" hides nothing)
+  const COMMON = new Set('worked works work person people staff member members employee employees someone office company firm there their about'.split(' '));
+  const spanWords = new Set(span.toLowerCase().split(/[^\p{L}'-]+/u).filter(w => w.length >= 4 && !COMMON.has(w)));
+  if ([...words].some(w => spanWords.has(w))) return GENERIC;
   return g;
 }
 
@@ -123,8 +128,8 @@ export function lockTrait(vault: VaultEntry[], span: string, general: string): V
   vault.push(e);
   // the core of a description travels on its own ("the records room of the Panama City office" -> "records room"),
   // so it is locked too, and preflight blocks it in every other claim
-  const core = traitCore(clean);
-  if (core && core.toLowerCase() !== clean.toLowerCase() && worthStriking(core, vault) && !vault.some(v => v.real.toLowerCase() === core.toLowerCase())) {
+  for (const core of traitCores(clean)) {
+    if (core.toLowerCase() === clean.toLowerCase() || !worthStriking(core, vault) || vault.some(v => v.real.toLowerCase() === core.toLowerCase())) continue;
     vault.push({ real: core, alias: nextAlias(vault, 'trait'), kind: 'trait', general: e.general });
   }
   return e;
@@ -132,9 +137,19 @@ export function lockTrait(vault: VaultEntry[], span: string, general: string): V
 
 /** "the records room of the Panama City office" -> "records room"; "the night-shift dispatcher since 2009" -> "night-shift dispatcher". */
 export function traitCore(span: string): string | null {
-  let s = span.trim().replace(/^(?:the|a|an|her|his|their|its)\s+/i, '');
-  s = s.split(/\s+(?:of|at|in|on|for|from|since|until|with|who|which|that|between)\s+/i)[0].replace(/[,.;:]+$/, '').trim();
-  return s.length >= 6 && /\s/.test(s) ? s : null;
+  return traitCores(span)[0] ?? null;
+}
+
+/**
+ * Every lower-case noun phrase introduced by an article or possessive inside a struck description:
+ * "worked in the records room of the Panama City office" -> ["records room"]. Proper-noun phrases are left to
+ * the claim, and single words are too common to lock.
+ */
+export function traitCores(span: string): string[] {
+  const out: string[] = [];
+  const re = /\b(?:the|a|an|her|his|their|its)\s+((?:[\p{Ll}][\p{Ll}-]*\s+){1,2}[\p{Ll}][\p{Ll}-]*)(?=\s+(?:of|at|in|on|for|from|since|until|with|who|which|that|between)\b|\s*[,.;:]|\s*$)/gu;
+  for (const m of span.matchAll(re)) if (m[1].length >= 6) out.push(m[1].trim());
+  return [...new Set(out)];
 }
 
 /** Tenure ("from 2011 until the end", "since 2009") narrows who a source can be. */
