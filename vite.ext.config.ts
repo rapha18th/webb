@@ -1,7 +1,9 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import { resolve } from 'node:path';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // restricted Firebase key from .env.local (not committed); see README
+  define: { __WEBB_KEY__: JSON.stringify(loadEnv(mode, process.cwd(), 'WEBB_').WEBB_EXT_KEY ?? '') },
   publicDir: 'public-ext',
   build: {
     outDir: 'dist-ext',
@@ -13,4 +15,4 @@ export default defineConfig({
       output: { entryFileNames: c => (c.name === 'background' ? 'background.js' : 'assets/[name]-[hash].js') },
     },
   },
-});
+}));

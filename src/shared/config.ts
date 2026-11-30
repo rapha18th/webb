@@ -1,6 +1,7 @@
-// Public web config for the Webb app on Firebase. Not a secret: access is governed by Firestore rules.
+// Public web config. Each build gets its own restricted key (see vite.*.config.ts). Access is governed by Firestore rules.
+declare const __WEBB_KEY__: string;
 export const firebaseConfig = {
-  apiKey: 'AIzaSyD5O6arqq1Blj0LQBJb-RPHBPhyRbaFADo',
+  apiKey: __WEBB_KEY__,
   authDomain: 'helenia-11f98.firebaseapp.com',
   projectId: 'helenia-11f98',
   storageBucket: 'helenia-11f98.firebasestorage.app',

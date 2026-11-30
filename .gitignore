@@ -4,3 +4,5 @@ dist-web
 .e2e
 .firebase
 *.log
+.env.local
+.env*.local

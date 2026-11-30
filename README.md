@@ -39,13 +39,22 @@ npm install
 npm run build:ext
 ```
 
+The build reads its Firebase key from `.env.local` (see *Run your own backend*).
+
 Open `chrome://extensions`, turn on Developer mode, choose *Load unpacked* and pick `dist-ext`. Pin Webb and click it to open the side panel. If the Nano badge says *tap to download*, click it once.
 
 `demo/source_memo.html` is a fictional protected memo for trying the loop. Open it from disk so it loads as `file://`, and turn on *Allow access to file URLs* in Webb's details on `chrome://extensions`.
 
 ## Run your own backend
 
-Create a Firebase project, enable Firebase AI Logic with the Vertex AI Gemini API, create a Firestore database and a web app. Put the web config in `src/shared/config.ts`, then:
+Create a Firebase project, enable Firebase AI Logic with the Vertex AI Gemini API, create a Firestore database and a web app. Put the web config in `src/shared/config.ts`. Create two API keys limited to Firebase AI Logic, Firestore and Firebase Installations, and lock the web one to your hosting domain. Put them in `.env.local`:
+
+```
+WEBB_EXT_KEY=...
+WEBB_WEB_KEY=...
+```
+
+Then:
 
 ```
 npm run build
