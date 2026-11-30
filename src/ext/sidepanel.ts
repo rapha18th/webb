@@ -1,0 +1,541 @@
+import '../shared/style.css';
+import './panel.css';
+import type { Arc, ArcNode, Dossier, Synthesis, VaultEntry } from '../shared/types';
+import { isProtectedUrl, lock, scrubArc, preflight, rehydrate, scrubText, AirlockBreach } from '../shared/airlock';
+import { extract, synthesize, nanoStatus, warmNano, type NanoState } from '../shared/ai';
+import { renderArc, h, brief, fmtTime, rich } from '../shared/render';
+import { publish } from '../shared/store';
+import { CLOUD_MODEL, VIEWER_ORIGIN } from '../shared/config';
+import { deadTerms, matchDead, type DeadFp } from './guard';
+
+/* ---------------- state (on this device only) ---------------- */
+
+interface Wire {
+  local?: { title: string; excerpt: string; locked: string[]; where: string; ms: number; at: number; prot: boolean };
+  cloud?: { payload: string; bytes: number; ms: number; at: number; ok: boolean; blocked?: string[]; where: string };
+}
+
+let arc: Arc = { lens: 'investigation', sources: [], nodes: [] };
+let vault: VaultEntry[] = [];
+let wire: Wire = {};
+let links: { id: string; at: number }[] = [];
+let nano: NanoState = 'missing';
+let view: 'arc' | 'wire' | 'vault' = 'arc';
+
+async function loadState() {
+  const s = (await chrome.storage.local.get(['arc', 'vault', 'wire', 'links'])) as any;
+  if (s.arc) arc = s.arc;
+  if (s.vault) vault = s.vault;
+  if (s.wire) wire = s.wire;
+  if (s.links) links = s.links;
+}
+function save() {
+  return chrome.storage.local.set({ arc, vault, wire, links });
+}
+
+/* ---------------- dom ---------------- */
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const status = (msg: string, tone: '' | 'err' | 'ok' = '') => {
+  const el = $('status');
+  el.textContent = msg;
+  el.className = 'status ' + tone;
+};
+
+function lensWord(kind: 'claim' | 'source') {
+  if (arc.lens === 'work') return kind === 'claim' ? 'finding' : 'page';
+  return kind;
+}
+
+function renderBadges() {
+  const nb = $('nano');
+  const map: Record<NanoState, [string, string]> = {
+    available: ['dev', 'Nano ready'],
+    downloadable: ['off', 'Nano: tap to download'],
+    downloading: ['off', 'Nano downloading'],
+    unavailable: ['off', 'Nano unavailable'],
+    missing: ['off', 'No Prompt API'],
+  };
+  const [cls, txt] = map[nano];
+  nb.className = 'badge ' + cls;
+  nb.textContent = '● ' + txt;
+  $('cloud').textContent = '○ ' + CLOUD_MODEL;
+  $('lens').textContent = arc.lens === 'investigation' ? 'Investigation' : 'Work arc';
+  $('count').textContent = `${arc.sources.length} ${lensWord('source')}s · ${arc.nodes.length} ${lensWord('claim')}s · ${vault.length} locked`;
+}
+
+function render() {
+  renderBadges();
+  for (const t of ['arc', 'wire', 'vault'] as const) {
+    $('tab-' + t).classList.toggle('on', view === t);
+    $('view-' + t).hidden = view !== t;
+  }
+  if (view === 'arc') renderArcView();
+  if (view === 'wire') renderWire();
+  if (view === 'vault') renderVault();
+  $('audit').toggleAttribute('disabled', !arc.nodes.length);
+  $('publish').toggleAttribute('disabled', !arc.nodes.length);
+  $('export').toggleAttribute('disabled', !arc.nodes.length);
+  $('latest').replaceChildren(
+    ...(links[0]
+      ? [h('a', { href: `${VIEWER_ORIGIN}/d/${links[0].id}`, target: '_blank' }, `Last dossier · ${fmtTime(links[0].at)}`)]
+      : []),
+  );
+}
+
+function renderArcView() {
+  const root = $('view-arc');
+  renderArc(root, { sources: arc.sources.map(s => ({ ...s, url: s.url })), nodes: arc.nodes, synthesis: arc.synthesis }, {
+    mode: 'local',
+    vault,
+    onNode: (n, el) => {
+      const src = arc.sources.find(s => s.id === n.sourceId);
+      const acts = h(
+        'div',
+        { class: 'acts' },
+        src && !src.protected
+          ? h('button', { class: 'btn small ghost', onclick: () => chrome.tabs.create({ url: src.url }) }, 'Open')
+          : null,
+        n.kind === 'deadend'
+          ? h('button', { class: 'btn small ghost', onclick: () => setDead(n, null) }, 'Revive')
+          : h('button', { class: 'btn small ghost', onclick: () => askDead(n, el) }, 'Dead end'),
+        h('button', { class: 'btn small ghost', onclick: () => dropNode(n) }, 'Drop'),
+      );
+      el.append(acts);
+    },
+  });
+}
+
+function askDead(n: ArcNode, el: HTMLElement) {
+  if (el.querySelector('.deadform')) return;
+  const input = h('input', { class: 'in', placeholder: 'Why is this a dead end?' }) as HTMLInputElement;
+  const form = h(
+    'form',
+    { class: 'deadform', onsubmit: (e: Event) => (e.preventDefault(), setDead(n, input.value.trim() || 'Ruled out')) },
+    input,
+    h('button', { class: 'btn small primary' }, 'Mark'),
+  );
+  el.append(form);
+  input.focus();
+}
+
+async function setDead(n: ArcNode, why: string | null) {
+  const node = arc.nodes.find(x => x.id === n.id)!;
+  if (why == null) {
+    node.kind = 'claim';
+    delete node.why;
+  } else {
+    node.kind = 'deadend';
+    node.why = why;
+    node.at = node.at || Date.now();
+  }
+  await save();
+  await pushGuard();
+  render();
+}
+
+async function dropNode(n: ArcNode) {
+  arc.nodes = arc.nodes.filter(x => x.id !== n.id);
+  await save();
+  render();
+}
+
+function renderWire() {
+  const root = $('view-wire');
+  root.replaceChildren();
+  const L = wire.local;
+  const C = wire.cloud;
+  const left = h(
+    'div',
+    { class: 'col local' },
+    h('h4', {}, 'On this device'),
+    L
+      ? h(
+          'div',
+          {},
+          h('div', { class: 'wmeta' }, badge(L.where, L.ms), L.prot ? h('span', { class: 'badge off' }, 'protected') : null),
+          h('p', { class: 'wtitle' }, L.title),
+          h('pre', { class: 'raw' }, L.excerpt),
+          L.locked.length ? h('p', { class: 'wsub' }, 'Locked from this page') : null,
+          h('ul', { class: 'pairs' }, ...L.locked.map(a => {
+            const v = vault.find(x => x.alias === a);
+            return h('li', {}, h('span', { class: 'real' }, v?.real ?? '?'), h('span', { class: 'arrow' }, '→'), h('code', {}, a));
+          })),
+        )
+      : h('p', { class: 'empty' }, 'Capture a tab to see what Nano read.'),
+  );
+  const right = h(
+    'div',
+    { class: 'col cloud' },
+    h('h4', {}, 'Crossed the wire'),
+    C
+      ? h(
+          'div',
+          {},
+          h(
+            'div',
+            { class: 'wmeta' },
+            C.ok ? badge(C.where, C.ms) : h('span', { class: 'badge off' }, 'blocked'),
+            h('span', { class: 'badge' }, `${(C.bytes / 1024).toFixed(1)} KB`),
+            h('span', { class: 'badge ' + (C.ok ? 'dev' : 'off') }, C.ok ? 'preflight: 0 leaks' : `preflight: ${C.blocked?.length} leaks`),
+          ),
+          h('pre', { class: 'payload' }, rich(C.payload, { mode: 'remote' })),
+        )
+      : h('p', { class: 'empty' }, 'Nothing has left this device yet.'),
+  );
+  root.append(h('div', { class: 'split' }, left, right));
+}
+
+function badge(where: string, ms: number) {
+  return where === 'on_device'
+    ? h('span', { class: 'badge dev' }, `on-device · ${ms} ms`)
+    : h('span', { class: 'badge cloud' }, `cloud · ${ms} ms`);
+}
+
+function renderVault() {
+  const root = $('view-vault');
+  root.replaceChildren();
+  const input = h('input', { class: 'in', placeholder: 'Protect a name, codename or number' }) as HTMLInputElement;
+  root.append(
+    h('p', { class: 'note' }, 'These stay in this browser. Everything that leaves carries the alias instead.'),
+    h(
+      'form',
+      {
+        class: 'row',
+        onsubmit: async (e: Event) => {
+          e.preventDefault();
+          if (!input.value.trim()) return;
+          lock(vault, input.value, 'source');
+          await save();
+          render();
+        },
+      },
+      input,
+      h('button', { class: 'btn small primary' }, 'Lock'),
+    ),
+  );
+  if (!vault.length) return root.append(h('p', { class: 'empty' }, 'The vault is empty.'));
+  root.append(
+    h(
+      'ul',
+      { class: 'vault' },
+      ...vault.map(v =>
+        h(
+          'li',
+          {},
+          h('code', {}, v.alias),
+          h('span', { class: 'real' }, v.real),
+          h('span', { class: 'kind' }, v.kind),
+          h(
+            'button',
+            {
+              class: 'btn small ghost',
+              title: 'Release: this name will be sent as written',
+              onclick: async () => {
+                vault = vault.filter(x => x !== v);
+                await save();
+                render();
+              },
+            },
+            'Release',
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/* ---------------- capture (Nano) ---------------- */
+
+async function readTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) throw new Error('No active tab');
+  if (!tab.url) {
+    const fileOk = await chrome.extension.isAllowedFileSchemeAccess();
+    throw new Error(
+      fileOk
+        ? 'Chrome will not let Webb read this tab.'
+        : 'Chrome will not let Webb read this tab. For local files, open Webb’s details in chrome://extensions and turn on “Allow access to file URLs”.',
+    );
+  }
+  if (/^(chrome|edge|about|chrome-extension):/.test(tab.url)) throw new Error('Chrome pages cannot be captured');
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => {
+      const sel = String(getSelection() ?? '').trim();
+      const main = document.querySelector('main, article, [role=main]') as HTMLElement | null;
+      const text = (sel || (main ?? document.body).innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+      return { title: document.title, url: location.href, text, sel: !!sel };
+    },
+  });
+  return res.result as { title: string; url: string; text: string; sel: boolean };
+}
+
+async function capture() {
+  const btn = $('capture') as HTMLButtonElement;
+  btn.disabled = true;
+  try {
+    const page = await readTab();
+    const prot = ($('protect') as HTMLInputElement).checked || isProtectedUrl(page.url);
+    status(prot ? 'Protected page. Reading with Nano on this device only…' : 'Reading with Nano…');
+    const sid = 's' + (arc.sources.length + 1);
+    let label = page.title || page.url;
+    if (prot) label = lock(vault, page.title || 'Untitled document', 'document').alias;
+
+    let r;
+    try {
+      r = await extract(page.title, page.text, arc.lens, prot);
+    } catch (e: any) {
+      if (prot)
+        throw new Error(
+          `Nano is not available, so this protected page stays unread. It will never be sent to the cloud. (${e?.message ?? e})`,
+        );
+      throw e;
+    }
+    const x = r.value;
+    const locked: string[] = [];
+    if (prot) for (const p of x.people ?? []) if (p.trim().length > 2) locked.push(lock(vault, p, 'source').alias);
+    for (const c of x.contacts ?? []) if (c.trim().length > 4) locked.push(lock(vault, c, 'contact').alias);
+    // names Nano missed but the vault already knows still get scrubbed at the wire
+
+    arc.sources.push({ id: sid, url: page.url, title: page.title, protected: prot, capturedAt: Date.now(), label });
+    let n = arc.nodes.reduce((m, x) => Math.max(m, +x.id.slice(1) || 0), 0);
+    for (const c of x.claims ?? []) {
+      if (!c.text?.trim()) continue;
+      arc.nodes.push({ id: 'n' + ++n, sourceId: sid, kind: 'claim', text: c.text.trim(), date: c.date?.trim() || undefined, at: Date.now() });
+    }
+    wire.local = {
+      title: prot ? `${label} (protected)` : page.title,
+      excerpt: page.text.slice(0, 700),
+      locked: [...new Set(locked)],
+      where: r.where,
+      ms: r.ms,
+      at: Date.now(),
+      prot,
+    };
+    ($('protect') as HTMLInputElement).checked = false;
+    await save();
+    status(`${x.claims?.length ?? 0} ${lensWord('claim')}s from ${prot ? label : 'this page'} · ${r.where === 'on_device' ? 'on-device' : 'cloud'} ${r.ms} ms`, 'ok');
+    render();
+  } catch (e: any) {
+    status(e?.message ?? String(e), 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ---------------- audit (cloud, scrubbed only) ---------------- */
+
+function wirePayload() {
+  const s = scrubArc(arc, vault);
+  const compact = {
+    lens: s.lens,
+    sources: s.sources.map(x => ({ id: x.id, label: x.label, url: x.url ?? undefined, protected: x.protected || undefined })),
+    nodes: s.nodes.map(n => ({ id: n.id, src: n.sourceId, kind: n.kind, date: n.date, text: n.text, why: n.why ? scrubText(n.why, vault) : undefined })),
+  };
+  return { scrubbed: s, json: JSON.stringify(compact, null, 1) };
+}
+
+async function audit() {
+  const btn = $('audit') as HTMLButtonElement;
+  btn.disabled = true;
+  const { json } = wirePayload();
+  try {
+    preflight(json, vault);
+  } catch (e) {
+    if (e instanceof AirlockBreach) {
+      wire.cloud = { payload: '[withheld]', bytes: 0, ms: 0, at: Date.now(), ok: false, blocked: e.leaks, where: 'none' };
+      await save();
+      status(`Airlock held the request: ${e.leaks.join(', ')}`, 'err');
+      view = 'wire';
+      render();
+      btn.disabled = false;
+      return;
+    }
+    throw e;
+  }
+  if (!navigator.onLine) {
+    status('Offline. Capture keeps working on-device; audit when you reconnect.', 'err');
+    btn.disabled = false;
+    return;
+  }
+  status('Auditing the scrubbed trail in the cloud…');
+  try {
+    const r = await synthesize(json, arc.lens);
+    const v = r.value as Partial<Synthesis>;
+    const ids = new Set(arc.nodes.map(n => n.id));
+    arc.synthesis = {
+      headline: v.headline ?? '',
+      chapters: (v.chapters ?? []).map(c => ({ title: c.title, nodeIds: (c.nodeIds ?? []).filter(i => ids.has(i)) })),
+      contradictions: (v.contradictions ?? []).filter(c => ids.has(c.a) && ids.has(c.b)),
+      gaps: v.gaps ?? [],
+      next: v.next ?? [],
+      deadEnds: (v.deadEnds ?? []).filter(i => ids.has(i)),
+      at: Date.now(),
+    };
+    wire.cloud = { payload: json, bytes: new Blob([json]).size, ms: r.ms, at: Date.now(), ok: true, where: r.where };
+    await save();
+    status(`Audit done · ${arc.synthesis.contradictions.length} contradiction(s) · ${r.ms} ms`, 'ok');
+    view = 'arc';
+    render();
+  } catch (e: any) {
+    status('Cloud audit failed: ' + (e?.message ?? e), 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ---------------- publish ---------------- */
+
+async function doPublish() {
+  const btn = $('publish') as HTMLButtonElement;
+  btn.disabled = true;
+  try {
+    const { scrubbed } = wirePayload();
+    const syn = arc.synthesis
+      ? {
+          ...arc.synthesis,
+          headline: scrubText(arc.synthesis.headline, vault),
+          chapters: arc.synthesis.chapters.map(c => ({ ...c, title: scrubText(c.title, vault) })),
+          contradictions: arc.synthesis.contradictions.map(c => ({ ...c, why: scrubText(c.why, vault) })),
+          gaps: arc.synthesis.gaps.map(g => scrubText(g, vault)),
+          next: arc.synthesis.next.map(g => scrubText(g, vault)),
+        }
+      : null;
+    const title = (($('title') as HTMLInputElement).value || 'Untitled investigation').slice(0, 120);
+    const d: Dossier = {
+      v: 1,
+      title: scrubText(title, vault),
+      lens: scrubbed.lens,
+      sources: scrubbed.sources,
+      nodes: scrubbed.nodes.map(n => ({ ...n, why: n.why ? scrubText(n.why, vault) : undefined })),
+      synthesis: syn,
+      createdAt: Date.now(),
+    };
+    const payload = JSON.stringify(d);
+    preflight(payload, vault);
+    status('Publishing the scrubbed dossier…');
+    const id = await publish(d);
+    links.unshift({ id, at: Date.now() });
+    links = links.slice(0, 20);
+    wire.cloud = { payload: JSON.stringify(d, null, 1), bytes: new Blob([payload]).size, ms: 0, at: Date.now(), ok: true, where: 'firestore' };
+    await save();
+    const url = `${VIEWER_ORIGIN}/d/${id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {}
+    status('Dossier published. Link copied.', 'ok');
+    chrome.tabs.create({ url });
+    render();
+  } catch (e: any) {
+    status(e instanceof AirlockBreach ? `Airlock held the dossier: ${e.leaks.join(', ')}` : 'Publish failed: ' + (e?.message ?? e), 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function doExport() {
+  const title = ($('title') as HTMLInputElement).value || 'Investigation';
+  const md = brief(title, { sources: arc.sources.map(s => ({ ...s, url: s.protected ? null : s.url })), nodes: arc.nodes, synthesis: arc.synthesis }, s =>
+    rehydrate(s, vault),
+  );
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
+  a.download = title.replace(/[^\w-]+/g, '_') + '_brief.md';
+  a.click();
+  status('Brief saved with real names. It stays on your machine.', 'ok');
+}
+
+/* ---------------- dead-end guard ---------------- */
+
+async function pushGuard() {
+  // a term only guards if no live claim uses it; otherwise the whole story would trip the alarm
+  const live = arc.nodes.filter(n => n.kind !== 'deadend').map(n => n.text.toLowerCase()).join(' | ');
+  const dead = arc.nodes
+    .filter(n => n.kind === 'deadend')
+    .map(n => ({
+      id: n.id,
+      why: n.why ?? '',
+      at: n.at,
+      text: n.text,
+      url: arc.sources.find(s => s.id === n.sourceId)?.url ?? '',
+      terms: deadTerms(n.text).filter(t => !live.includes(t.toLowerCase())),
+    }));
+  await chrome.storage.local.set({ dead });
+}
+
+async function checkGuard() {
+  const banner = $('guard');
+  try {
+    const { dead = [] } = (await chrome.storage.local.get('dead')) as { dead?: DeadFp[] };
+    if (!dead.length) return (banner.hidden = true);
+    const page = await readTab();
+    const hit = matchDead(dead, page.url, page.title + '\n' + page.text);
+    if (!hit) return (banner.hidden = true);
+    banner.replaceChildren(
+      h('b', {}, 'You ruled this out. '),
+      h('span', {}, `${hit.node.id} on ${fmtTime(hit.node.at)}: `),
+      rich(hit.node.why || hit.node.text, { mode: 'local', vault }),
+      hit.term ? h('span', { class: 'term' }, ` (matched “${hit.term}”)`) : '',
+    );
+    banner.hidden = false;
+  } catch {
+    banner.hidden = true;
+  }
+}
+
+/* ---------------- boot ---------------- */
+
+async function boot() {
+  await loadState();
+  nanoStatus().then(s => {
+    nano = s;
+    renderBadges();
+  });
+  const title = $('title') as HTMLInputElement;
+  title.value = String((await chrome.storage.local.get('title')).title ?? '');
+  title.oninput = () => chrome.storage.local.set({ title: title.value });
+  $('capture').onclick = capture;
+  $('audit').onclick = audit;
+  $('publish').onclick = doPublish;
+  $('export').onclick = doExport;
+  $('lens').onclick = async () => {
+    arc.lens = arc.lens === 'investigation' ? 'work' : 'investigation';
+    await save();
+    render();
+  };
+  $('nano').onclick = async () => {
+    if (nano === 'downloadable' || nano === 'downloading') {
+      status('Downloading Gemini Nano…');
+      try {
+        await warmNano(p => status(`Downloading Gemini Nano… ${Math.round(p * 100)}%`));
+      } catch (e: any) {
+        status(e?.message ?? String(e), 'err');
+      }
+      nano = await nanoStatus();
+      render();
+    }
+  };
+  $('reset').onclick = async () => {
+    if (!confirm('Clear this trail and the vault from this browser?')) return;
+    arc = { lens: arc.lens, sources: [], nodes: [] };
+    vault = [];
+    wire = {};
+    await save();
+    await pushGuard();
+    render();
+  };
+  for (const t of ['arc', 'wire', 'vault'] as const)
+    $('tab-' + t).onclick = () => {
+      view = t;
+      render();
+    };
+  chrome.tabs.onActivated.addListener(() => setTimeout(checkGuard, 150));
+  chrome.tabs.onUpdated.addListener((_id, info) => info.status === 'complete' && setTimeout(checkGuard, 150));
+  window.addEventListener('online', () => status('Back online.', 'ok'));
+  window.addEventListener('offline', () => status('Offline. Nano keeps capturing on this device.', ''));
+  render();
+  checkGuard();
+}
+
+boot();

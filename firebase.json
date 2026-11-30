@@ -1,0 +1,50 @@
+{
+  "hosting": {
+    "site": "webb-dossier",
+    "public": "dist-web",
+    "cleanUrls": true,
+    "rewrites": [
+      {
+        "source": "/d/**",
+        "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "**/*.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "source": "/d/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "no-referrer"
+          }
+        ]
+      }
+    ]
+  },
+  "firestore": {
+    "database": "webb",
+    "rules": "firestore.rules"
+  }
+}

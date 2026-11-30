@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Webb",
+  "version": "1.0.0",
+  "description": "A research partner that keeps your sources on your device. Gemini Nano reads; the cloud only sees aliases.",
+  "minimum_chrome_version": "138",
+  "permissions": ["sidePanel", "storage", "unlimitedStorage", "activeTab", "scripting", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "action": { "default_title": "Open Webb", "default_icon": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" } },
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" }
+}

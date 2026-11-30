@@ -1,0 +1,84 @@
+:root {
+  --paper: #faf9f6;
+  --paper-2: #f1efe9;
+  --ink: #141413;
+  --ink-2: #55534e;
+  --rule: #dcd8ce;
+  --red: #b91c1c;
+  --red-wash: #fbeceb;
+  --amber: #8a5a00;
+  --amber-wash: #fbf3e2;
+  --green: #276749;
+  --serif: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+/* Light is the default. Dark only on request. */
+@media all {
+  :root[data-theme='dark'] {
+    --paper: #161614;
+    --paper-2: #201f1c;
+    --ink: #ecebe6;
+    --ink-2: #a3a097;
+    --rule: #34322d;
+    --red: #f06a5f;
+    --red-wash: #2c1716;
+    --amber: #e3b35a;
+    --amber-wash: #2a2213;
+    --green: #6fc49a;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); }
+body { font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; cursor: pointer; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 600; margin: 0; }
+
+.mono, .meta, .nid, .badge, code, pre { font-family: var(--mono); }
+
+/* redaction */
+.bar { background: var(--ink); color: var(--ink); border-radius: 1px; letter-spacing: -1px; padding: 0 1px; cursor: help; user-select: none; }
+.lockname { border-bottom: 2px solid var(--ink); font-weight: 600; }
+.lockname::before { content: '\25A0\00A0'; font-size: 0.7em; vertical-align: 0.15em; }
+
+/* timeline */
+.headline { font: 600 18px/1.35 var(--serif); margin: 4px 0 14px; }
+.empty { color: var(--ink-2); font-style: italic; font-family: var(--serif); }
+.chapter { margin: 18px 0 0; }
+.chapter h3 { font-size: 15px; display: flex; gap: 8px; align-items: baseline; border-bottom: 1px solid var(--rule); padding-bottom: 4px; }
+.chapter .num { font: 600 11px var(--mono); color: var(--paper); background: var(--ink); padding: 1px 6px; border-radius: 2px; }
+.nodes { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--rule); }
+.node { position: relative; padding: 8px 0 8px 12px; border-bottom: 1px dashed var(--rule); }
+.node::before { content: ''; position: absolute; left: -19px; top: 14px; width: 10px; height: 10px; border-radius: 50%; background: var(--paper); border: 2px solid var(--ink-2); }
+.node.contra::before { border-color: var(--red); background: var(--red); }
+.node.dead { opacity: 0.62; }
+.node.dead .txt { text-decoration: line-through; text-decoration-color: var(--ink-2); }
+.node.dead::before { border-style: dashed; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--ink-2); }
+.meta .nid { color: var(--ink); font-weight: 600; }
+.meta .date { color: var(--red); }
+.meta .src.prot { color: var(--ink); }
+.txt { margin: 3px 0 0; font-family: var(--serif); font-size: 15px; line-height: 1.4; }
+.node .why { margin: 4px 0 0; font-size: 12px; color: var(--amber); }
+
+.contras { margin: 6px 0 4px; }
+.contras h3 { font-size: 13px; color: var(--red); text-transform: uppercase; letter-spacing: 0.08em; font-family: var(--sans); }
+.contra-card { border-left: 3px solid var(--red); background: var(--red-wash); padding: 8px 10px; margin: 8px 0; }
+.contra-card .why { margin: 0 0 6px; font-weight: 600; }
+.contra-card .side { margin: 2px 0; font-family: var(--serif); }
+.contra-card .side b { font: 600 11px var(--mono); }
+
+.gaps { margin-top: 20px; border-top: 3px double var(--rule); padding-top: 8px; }
+.gaps h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; font-family: var(--sans); margin-top: 10px; }
+.gaps ul, .gaps ol { margin: 4px 0; padding-left: 18px; font-family: var(--serif); }
+
+.badge { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; padding: 1px 6px; border: 1px solid var(--rule); border-radius: 99px; color: var(--ink-2); white-space: nowrap; }
+.badge.dev { color: var(--green); border-color: currentColor; }
+.badge.cloud { color: var(--ink); border-color: currentColor; }
+.badge.off { color: var(--red); border-color: currentColor; }
+
+.btn { border: 1px solid var(--ink); background: var(--paper); color: var(--ink); padding: 6px 11px; border-radius: 3px; font-weight: 600; font-size: 13px; }
+.btn.primary { background: var(--ink); color: var(--paper); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn.small { padding: 2px 7px; font-size: 11px; font-weight: 500; }
+.btn.ghost { border-color: var(--rule); }

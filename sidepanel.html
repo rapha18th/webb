@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Webb</title>
+</head>
+<body>
+<header>
+  <div class="mast">
+    <h1>Webb<i>.</i></h1>
+    <button id="reset" class="btn small ghost" title="Clear trail and vault">Clear</button>
+  </div>
+  <div class="badges">
+    <span id="nano" class="badge"></span>
+    <span id="cloud" class="badge cloud"></span>
+    <button id="lens" class="badge" title="Switch lens"></button>
+  </div>
+  <div id="count" class="count"></div>
+  <input id="title" placeholder="Name this investigation" autocomplete="off" />
+  <div class="capture">
+    <button id="capture" class="btn primary">Capture this tab</button>
+    <label><input type="checkbox" id="protect" /> Protected source</label>
+  </div>
+  <div id="status" class="status"></div>
+</header>
+<div id="guard" role="alert" hidden></div>
+<nav>
+  <button id="tab-arc">Arc</button>
+  <button id="tab-wire">Wire</button>
+  <button id="tab-vault">Vault</button>
+</nav>
+<main>
+  <section id="view-arc"></section>
+  <section id="view-wire" hidden></section>
+  <section id="view-vault" hidden></section>
+</main>
+<footer>
+  <button id="audit" class="btn">Audit in cloud</button>
+  <button id="publish" class="btn primary">Publish dossier</button>
+  <button id="export" class="btn ghost">Brief .md</button>
+  <div id="latest"></div>
+</footer>
+<script type="module" src="/src/ext/sidepanel.ts"></script>
+</body>
+</html>

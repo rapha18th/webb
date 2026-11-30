@@ -1,0 +1,20 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Scrubbed dossiers only. Read by exact id, never listed. Write once, never edit.
+    match /dossiers/{id} {
+      allow get: if id.size() == 32;
+      allow list, update, delete: if false;
+      allow create: if id.size() == 32
+        && request.resource.data.v == 1
+        && request.resource.data.keys().hasOnly(['v','title','lens','sources','nodes','synthesis','createdAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() < 200
+        && request.resource.data.nodes is list && request.resource.data.nodes.size() <= 400
+        && request.resource.data.sources is list && request.resource.data.sources.size() <= 100
+        && request.resource.data.createdAt is int;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

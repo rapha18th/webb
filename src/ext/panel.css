@@ -1,0 +1,53 @@
+body { min-width: 320px; }
+header { position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: 1px solid var(--ink); padding: 10px 14px 8px; }
+.mast { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mast h1 { font-size: 24px; letter-spacing: -0.01em; }
+.mast h1 i { color: var(--red); font-style: normal; }
+.badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+#nano, #lens { cursor: pointer; }
+#lens { background: none; }
+.count { font: 11px var(--mono); color: var(--ink-2); margin-top: 4px; }
+#title { width: 100%; border: 0; border-bottom: 1px dashed var(--rule); background: transparent; font: 600 15px var(--serif); color: var(--ink); padding: 4px 0; margin-top: 6px; }
+#title:focus { outline: none; border-bottom-color: var(--ink); }
+.capture { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.capture label { font-size: 12px; display: flex; gap: 5px; align-items: center; color: var(--ink-2); }
+.status { font-size: 12px; min-height: 18px; margin-top: 6px; color: var(--ink-2); }
+.status.err { color: var(--red); }
+.status.ok { color: var(--green); }
+#guard { margin: 10px 14px 0; border: 2px solid var(--amber); background: var(--amber-wash); color: var(--ink); padding: 8px 10px; font-size: 13px; }
+#guard .term { color: var(--ink-2); font-size: 11px; }
+nav { display: flex; gap: 0; border-bottom: 1px solid var(--rule); margin: 10px 14px 0; }
+nav button { border: 0; background: none; padding: 6px 10px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); border-bottom: 2px solid transparent; }
+nav button.on { color: var(--ink); border-bottom-color: var(--red); }
+main { padding: 6px 14px 90px; }
+footer { position: fixed; bottom: 0; left: 0; right: 0; background: var(--paper); border-top: 1px solid var(--ink); padding: 8px 14px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+footer #latest { flex-basis: 100%; font-size: 11px; font-family: var(--mono); }
+footer #latest a { color: var(--ink-2); }
+.acts { display: flex; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity .15s; }
+.node:hover .acts, .node:focus-within .acts { opacity: 1; }
+.deadform { display: flex; gap: 4px; margin-top: 6px; }
+.in { flex: 1; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); padding: 4px 6px; font: inherit; font-size: 12px; border-radius: 3px; }
+.row { display: flex; gap: 6px; margin: 8px 0; }
+.note { font-size: 12px; color: var(--ink-2); margin: 10px 0 0; }
+.vault { list-style: none; padding: 0; margin: 8px 0; }
+.vault li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--rule); }
+.vault code { font-size: 11px; background: var(--ink); color: var(--paper); padding: 1px 5px; border-radius: 2px; }
+.vault .real { font-family: var(--serif); font-weight: 600; }
+.vault .kind { font: 10px var(--mono); color: var(--ink-2); text-transform: uppercase; }
+.split { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 10px; }
+@media (min-width: 560px) { .split { grid-template-columns: 1fr 1fr; } }
+.col { border: 1px solid var(--rule); padding: 8px 10px; min-width: 0; }
+.col.local { background: var(--paper-2); }
+.col h4 { margin: 0 0 6px; font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: 0.08em; }
+.col.local h4::before { content: '\25A0  '; }
+.col.cloud h4::before { content: '\2197  '; }
+.wmeta { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
+.wtitle { font: 600 14px var(--serif); margin: 0 0 4px; }
+.wsub { font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .06em; margin: 8px 0 2px; }
+pre { white-space: pre-wrap; word-break: break-word; font-size: 11px; line-height: 1.45; margin: 0; max-height: 360px; overflow: auto; }
+pre.raw { color: var(--ink); }
+.pairs { list-style: none; padding: 0; margin: 4px 0; font-size: 12px; }
+.pairs li { display: flex; gap: 6px; align-items: center; }
+.pairs .real { font-weight: 600; font-family: var(--serif); }
+.pairs code { font-size: 11px; }
+.arrow { color: var(--ink-2); }

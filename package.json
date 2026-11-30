@@ -1,0 +1,23 @@
+{
+  "name": "webb",
+  "version": "1.0.0",
+  "description": "Webb: a research partner that keeps sources on-device. Chrome extension + dossier viewer on Firebase AI Logic hybrid inference.",
+  "scripts": {
+    "build": "npm run build:ext && npm run build:web",
+    "build:ext": "vite build -c vite.ext.config.ts",
+    "build:web": "vite build -c vite.web.config.ts",
+    "typecheck": "tsc",
+    "test": "node --experimental-strip-types test/airlock.test.ts && node --experimental-strip-types test/guard.test.ts",
+    "deploy": "npm run build:web && firebase deploy --only hosting,firestore:rules"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "firebase": "^13.4.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.9",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}
