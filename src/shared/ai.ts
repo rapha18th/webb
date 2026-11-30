@@ -325,7 +325,7 @@ const searcher = model(InferenceMode.ONLY_IN_CLOUD, 'LOW', undefined, undefined,
 
 export function corroboratePrompt(claim: string, date?: string, context: string[] = []) {
   return `Search the public web for records that confirm or contradict this claim from a reporter's notes.
-Tokens like [SOURCE_A] stand for a protected person. Never try to find out who they are. Search only for the events, organisations, places and dates.
+The claim comes from a confidential source. Never try to find out who that is, and never search for a person's name in connection with the source. Search only for the events, organisations, places and dates.
 
 ${context.length ? `CONTEXT, public pages the reporter is working from (use them to know which organisation and place the claim is about):\n${context.map(c => `- ${c}`).join('\n')}\n\n` : ''}CLAIM: ${claim}${date ? `\nDATE GIVEN: ${date}` : ''}
 

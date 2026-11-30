@@ -1,9 +1,9 @@
 import '../shared/style.css';
 import './panel.css';
 import type { Arc, ArcNode, Dossier, Synthesis, VaultEntry } from '../shared/types';
-import { isProtectedUrl, lock, lockTrait, scrubArc, preflight, rehydrate, scrubText, AirlockBreach } from '../shared/airlock';
+import { isProtectedUrl, lock, lockTrait, locateSpan, searchable, scrubArc, preflight, rehydrate, scrubText, AirlockBreach } from '../shared/airlock';
 import { extract, synthesize, nanoStatus, warmNano, strike, corroborate, corroboratePrompt, type NanoState } from '../shared/ai';
-import { renderArc, h, brief, fmtTime, rich } from '../shared/render';
+import { renderArc, h, brief, fmtTime, rich, searchChips } from '../shared/render';
 import { publish } from '../shared/store';
 import { CLOUD_MODEL, VIEWER_ORIGIN } from '../shared/config';
 import { deadTerms, matchDead, type DeadFp } from './guard';
@@ -107,7 +107,9 @@ function renderArcView() {
         src && !src.protected
           ? h('button', { class: 'btn small ghost', onclick: () => chrome.tabs.create({ url: src.url }) }, 'Open')
           : null,
-        h('button', { class: 'btn small ghost', onclick: () => checkNodes([n]) }, 'Check web'),
+        n.hold
+          ? h('button', { class: 'btn small primary', onclick: () => clearHold(n) }, 'Cleared to send')
+          : h('button', { class: 'btn small ghost', onclick: () => checkNodes([n]) }, 'Check web'),
         n.kind === 'deadend'
           ? h('button', { class: 'btn small ghost', onclick: () => setDead(n, null) }, 'Revive')
           : h('button', { class: 'btn small ghost', onclick: () => askDead(n, el) }, 'Dead end'),
@@ -143,6 +145,15 @@ async function setDead(n: ArcNode, why: string | null) {
   }
   await save();
   await pushGuard();
+  render();
+}
+
+async function clearHold(n: ArcNode) {
+  const node = arc.nodes.find(x => x.id === n.id);
+  if (!node) return;
+  delete node.hold;
+  await save();
+  status(`${n.id} cleared. It can now leave as scrubbed text.`, 'ok');
   render();
 }
 
@@ -222,13 +233,7 @@ function renderWire() {
   root.append(h('div', { class: 'split' }, left, right));
 }
 
-/** Google Search grounding asks for its search suggestions to be shown as served; keep their styles boxed in. */
-function entry(html?: string) {
-  if (!html) return null;
-  const host = h('div', { class: 'entry' });
-  host.attachShadow({ mode: 'open' }).innerHTML = html;
-  return host;
-}
+const entry = searchChips;
 
 function badge(where: string, ms: number) {
   return where === 'on_device'
@@ -328,7 +333,10 @@ async function capture() {
 
     let r;
     try {
-      r = await extract(page.title, page.text, arc.lens, prot);
+      // a public page may still name someone in the vault, and its cloud fallback must not carry that name
+      r = prot
+        ? await extract(page.title, page.text, arc.lens, true)
+        : await extract(scrubText(page.title, vault), scrubText(page.text, vault), arc.lens, false);
     } catch (e: any) {
       if (prot)
         throw new Error(
@@ -354,17 +362,27 @@ async function capture() {
     let strikeNote = '';
     if (prot && fresh.length) {
       status(`Nano is striking anything that could identify the source…`);
+      // Fail closed: a claim Strike could not clear stays on this device until the reporter clears it.
       try {
         const sr = await strike(fresh.map(z => ({ id: z.id, text: z.text })));
         for (const s of sr.value) {
           const node = fresh.find(z => z.id === s.id);
-          // only exact quotes from the claim are accepted; Nano cannot invent what gets locked
-          if (!node || !s.span || !node.text.includes(s.span)) continue;
-          if (lockTrait(vault, s.span, s.general)) struck.push({ span: s.span, general: s.general });
+          if (!node || !s.span) continue;
+          // Nano cannot invent what gets locked: only the claim's own text is accepted
+          const own = locateSpan(node.text, s.span);
+          if (!own) {
+            node.hold = 'Nano flagged a phrase here that Webb could not match. Read it before clearing.';
+            continue;
+          }
+          const t = lockTrait(vault, own, s.general);
+          if (t) struck.push({ span: own, general: t.general ?? '' });
         }
-        strikeNote = struck.length ? ` · struck ${struck.length}` : ' · nothing struck: review before sending';
+        if (!sr.value.length) for (const z of fresh) z.hold = 'Nano struck nothing on this page. Read it before clearing.';
+        const held = fresh.filter(z => z.hold).length;
+        strikeNote = `${struck.length ? ` · struck ${struck.length}` : ''}${held ? ` · ${held} held for review` : ''}`;
       } catch {
-        strikeNote = ' · strike failed: review before sending';
+        for (const z of fresh) z.hold = 'Strike did not run. Read it before clearing.';
+        strikeNote = ` · strike failed: ${fresh.length} held on this device`;
       }
     }
     wire.local = {
@@ -379,7 +397,10 @@ async function capture() {
     };
     ($('protect') as HTMLInputElement).checked = false;
     await save();
-    status(`${x.claims?.length ?? 0} ${lensWord('claim')}s from ${prot ? label : 'this page'} · ${r.where === 'on_device' ? 'on-device' : 'cloud'} ${r.ms} ms${strikeNote}`, struck.length || !prot ? 'ok' : 'err');
+    status(
+      `${x.claims?.length ?? 0} ${lensWord('claim')}s from ${prot ? label : 'this page'} · ${r.where === 'on_device' ? 'on-device' : 'cloud'} ${r.ms} ms${strikeNote}`,
+      fresh.some(z => z.hold) ? 'err' : 'ok',
+    );
     render();
   } catch (e: any) {
     status(e?.message ?? String(e), 'err');
@@ -391,7 +412,8 @@ async function capture() {
 /* ---------------- audit (cloud, scrubbed only) ---------------- */
 
 function wirePayload() {
-  const s = scrubArc(arc, vault);
+  // claims held for review never leave the device
+  const s = scrubArc({ ...arc, nodes: arc.nodes.filter(n => !n.hold) }, vault);
   const compact = {
     lens: s.lens,
     sources: s.sources.map(x => ({ id: x.id, label: x.label, url: x.url ?? undefined, protected: x.protected || undefined })),
@@ -469,10 +491,15 @@ async function pool<T, R>(items: T[], n: number, f: (x: T) => Promise<R>): Promi
 /** Claims that rest on a protected source and have not been checked yet. */
 function needsCheck() {
   const prot = new Set(arc.sources.filter(s => s.protected).map(s => s.id));
-  return arc.nodes.filter(n => prot.has(n.sourceId) && n.kind !== 'deadend' && !n.check).slice(0, 5);
+  return arc.nodes
+    .filter(n => prot.has(n.sourceId) && n.kind !== 'deadend' && !n.check && !n.hold && !n.checkErr)
+    .filter(n => searchable(scrubText(n.text, vault)))
+    .slice(0, 5);
 }
 
 async function checkNodes(nodes: ArcNode[]) {
+  const held = nodes.filter(n => n.hold);
+  if (held.length) return status(`${held.map(n => n.id).join(', ')} held for review. Clear ${held.length > 1 ? 'them' : 'it'} first.`, 'err');
   if (!nodes.length) return status('Every claim from a protected source has been checked.', 'ok');
   if (!navigator.onLine) return status('Offline. Corroboration needs the web.', 'err');
   const btn = $('corroborate') as HTMLButtonElement;
@@ -486,8 +513,12 @@ async function checkNodes(nodes: ArcNode[]) {
       nodes,
       2,
       async n => {
-        const claim = scrubText(n.text, vault);
-        const date = n.date ? scrubText(n.date, vault) : undefined;
+        // the search sees the event, never the person: attribution is dropped, and claims about a protected
+        // person are not searched at all, since that would be an attempt to find out who they are
+        const claim = searchable(scrubText(n.text, vault));
+        if (!claim) return { n, err: 'About a protected person, so Webb does not search it.' };
+        const d = n.date ? scrubText(n.date, vault) : undefined;
+        const date = d && !/\[[A-Z]+_[A-Z0-9]+\]/.test(d) ? d : undefined;
         // the exact prompt is preflighted, so the search can never carry a protected string
         try {
           preflight(corroboratePrompt(claim, date, context), vault);
@@ -503,17 +534,24 @@ async function checkNodes(nodes: ArcNode[]) {
         }
       },
     );
-    wire.searches = [];
     let contra = 0;
+    const fresh: NonNullable<Wire['searches']> = [];
     for (const r of results) {
-      if (!('c' in r) || !r.c) continue;
       const node = arc.nodes.find(x => x.id === r.n.id);
       if (!node) continue;
-      const { entryPoint, sent, ...keep } = r.c;
+      if (!('c' in r) || !r.c) {
+        node.checkErr = 'err' in r ? String(r.err) : 'failed';
+        continue;
+      }
+      delete node.checkErr;
+      const { sent, ...keep } = r.c;
+      const entryPoint = r.c.entryPoint;
       node.check = keep;
       if (r.c.verdict === 'contradicted') contra++;
-      wire.searches.push({ id: node.id, sent, queries: r.c.queries, sources: r.c.sources, ms: r.c.ms, verdict: r.c.verdict, entryPoint });
+      fresh.push({ id: node.id, sent, queries: r.c.queries, sources: r.c.sources, ms: r.c.ms, verdict: r.c.verdict, entryPoint });
     }
+    // newest first, older searches kept so a per-claim check does not erase the run before it
+    wire.searches = [...fresh, ...(wire.searches ?? []).filter(o => !fresh.some(f => f.id === o.id))].slice(0, 12);
     const errs = results.filter(r => 'err' in r && r.err);
     await save();
     status(
@@ -558,7 +596,14 @@ async function doPublish() {
       createdAt: Date.now(),
     };
     const payload = JSON.stringify(d);
-    preflight(payload, vault);
+    // every vault name is checked across the whole dossier
+    preflight(payload, vault, { contacts: false });
+    // contact patterns skip what Google served (search-suggestion markup, redirect links): it never held our text
+    const ours = JSON.stringify({
+      ...d,
+      nodes: d.nodes.map(n => (n.check ? { ...n, check: { ...n.check, entryPoint: undefined, sources: n.check.sources.map(s => s.title) } } : n)),
+    });
+    preflight(ours, vault);
     status('Publishing the scrubbed dossier…');
     const id = await publish(d);
     links.unshift({ id, at: Date.now() });

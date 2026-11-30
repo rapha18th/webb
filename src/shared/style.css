@@ -94,3 +94,5 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; margin: 0; }
 .check .cites a { color: var(--ink-2); }
 .badge.v-contradicted { color: var(--red); border-color: currentColor; }
 .badge.v-supported { color: var(--green); border-color: currentColor; }
+.hold { margin: 6px 0 0; padding: 6px 8px; font-size: 12px; background: var(--amber-wash); border-left: 3px solid var(--amber); }
+.entry { display: block; margin-top: 6px; width: 100%; height: 60px; border: 0; }

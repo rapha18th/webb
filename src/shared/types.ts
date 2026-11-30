@@ -17,12 +17,18 @@ export interface ArcNode {
   date?: string;
   at: number;
   why?: string;
+  /** protected claims Strike could not clear stay on the device until the reporter clears them */
+  hold?: string;
+  /** last Corroborate failure, so one bad claim does not block the queue */
+  checkErr?: string;
   /** set by Corroborate: what the public web says about this claim */
   check?: {
     verdict: 'supported' | 'contradicted' | 'no record';
     note: string;
     sources: { uri: string; title: string }[];
     queries: string[];
+    /** Google Search suggestions, shown with the grounded result as the grounding terms require */
+    entryPoint?: string;
     ms: number;
     at: number;
   };

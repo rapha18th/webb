@@ -58,4 +58,3 @@ pre.raw { color: var(--ink); }
 .search { border-top: 1px dashed var(--rule); margin-top: 8px; padding-top: 6px; }
 .queries { list-style: none; padding: 0; margin: 4px 0; font-size: 11px; }
 .queries li::before { content: 'search: '; color: var(--ink-2); font: 10px var(--mono); }
-.entry { margin-top: 4px; }

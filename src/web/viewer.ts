@@ -2,7 +2,7 @@ import '../shared/style.css';
 import './viewer.css';
 import type { Dossier } from '../shared/types';
 import { load } from '../shared/store';
-import { renderArc, h, fmtTime, rich } from '../shared/render';
+import { renderArc, h, fmtTime, rich, safeHref } from '../shared/render';
 import { ask, nanoStatus } from '../shared/ai';
 
 const app = document.getElementById('app')!;
@@ -115,8 +115,8 @@ async function show(d: Dossier) {
                   'li',
                   {},
                   h('span', { class: 'sid' }, s.id),
-                  s.url
-                    ? h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, rich(s.label, { mode: 'remote' }))
+                  safeHref(s.url)
+                    ? h('a', { href: safeHref(s.url), target: '_blank', rel: 'noopener noreferrer' }, rich(s.label, { mode: 'remote' }))
                     : h('span', {}, rich(s.label, { mode: 'remote' }), ' ', h('em', {}, 'protected, never uploaded')),
                 ),
               ),

@@ -46,6 +46,32 @@ export function rich(text: string, o: RenderOpts): DocumentFragment {
   return f;
 }
 
+/**
+ * Google Search grounding asks that its search suggestions be shown with the grounded answer, as served.
+ * Dossiers are world-writable, so the markup goes into a sandboxed frame with scripts off: it can style itself
+ * and open links in a new tab, and nothing else.
+ */
+export function searchChips(html?: string): HTMLElement | null {
+  if (!html) return null;
+  const f = document.createElement('iframe');
+  f.className = 'entry';
+  f.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+  f.setAttribute('title', 'Google Search suggestions');
+  f.setAttribute('loading', 'lazy');
+  f.srcdoc = `<!doctype html><base target="_blank"><style>body{margin:0}</style>${html}`;
+  return f;
+}
+
+/** Dossiers are world-writable: only http(s) links are ever rendered. */
+export function safeHref(u: string | null | undefined): string | null {
+  try {
+    const x = new URL(String(u));
+    return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function fmtTime(t: number) {
   const d = new Date(t);
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -76,11 +102,13 @@ function nodeEl(n: ArcNode, src: SrcLite | undefined, o: RenderOpts, flags: { co
             ? h(
                 'span',
                 { class: 'cites' },
-                ...n.check.sources.map((s, i) => h('a', { href: s.uri, target: '_blank', rel: 'noopener noreferrer', title: s.title }, `[${i + 1}] ${s.title}`)),
+                ...n.check.sources.map((s, i) => h('a', { href: safeHref(s.uri), target: '_blank', rel: 'noopener noreferrer', title: s.title }, `[${i + 1}] ${s.title}`)),
               )
             : null,
+          searchChips(n.check.entryPoint),
         )
       : null,
+    n.hold && o.mode === 'local' ? h('p', { class: 'hold' }, 'Held on this device. ', n.hold) : null,
   );
   o.onNode?.(n, el);
   return el;

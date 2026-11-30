@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lock, lockTrait, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
+import { lock, lockTrait, locateSpan, safeGeneral, urlCarries, searchable, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
 import type { Arc, VaultEntry } from '../src/shared/types.ts';
 
 let pass = 0;
@@ -100,6 +100,72 @@ t('a trait that contains a name is replaced whole', () => {
 t('tiny spans are refused', () => {
   const v: VaultEntry[] = [];
   assert.equal(lockTrait(v, 'the', 'x'), null);
+});
+
+/* regressions from the adversarial review */
+
+t('short surnames and split names are locked and guarded', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Grace Kim', 'source');
+  assert.equal(scrubText('Ms Kim confirmed it', v), 'Ms [SOURCE_A] confirmed it');
+  assert.equal(scrubText('Grace\nKim said', v), '[SOURCE_A] said');
+  assert.equal(scrubText('Grace Kim said', v), '[SOURCE_A] said');
+  assert.throws(() => preflight(JSON.stringify({ t: 'Grace\nKim' }), v), AirlockBreach);
+  assert.throws(() => preflight('{"t":"Ms Kim"}', v), AirlockBreach);
+  assert.equal(scrubText('Kimberley Road', v), 'Kimberley Road', 'parts inside longer words are left alone');
+});
+
+t('particles are not needles', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Ana de la Cruz', 'source');
+  assert.equal(scrubText('the house of la familia de Cruz', v), 'the house of la familia de [SOURCE_A]');
+});
+
+t('a url carrying a name run together is withheld and blocked', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Jane Doe', 'source');
+  assert.ok(urlCarries('https://www.linkedin.com/in/janedoe', v));
+  assert.ok(urlCarries('https://x.com/jane_doe', v));
+  assert.ok(!urlCarries('https://www.icij.org/investigations/panama-papers/', v));
+  const arc: Arc = {
+    lens: 'investigation',
+    sources: [{ id: 's1', url: 'https://www.linkedin.com/in/janedoe', title: 'Jane Doe | LinkedIn', protected: false, capturedAt: 1, label: 'x' }],
+    nodes: [],
+  };
+  const out = scrubArc(arc, v);
+  assert.equal(out.sources[0].url, null);
+  assert.equal(out.sources[0].label, '[SOURCE_A] | LinkedIn');
+  assert.throws(() => preflight('{"url":"https://www.linkedin.com/in/janedoe"}', v), AirlockBreach);
+});
+
+t('a trait holding a phone number is replaced whole', () => {
+  const v: VaultEntry[] = [];
+  lockTrait(v, 'the clerk on extension +507 6612 4410', 'a staff member');
+  assert.equal(scrubText('Ask the clerk on extension +507 6612 4410 today', v), 'Ask a staff member today');
+});
+
+t("Nano's span is found despite case, quotes and spacing, and only the claim's own text is locked", () => {
+  const claim = 'She was the Records Clerk  from 2011 until the end.';
+  assert.equal(locateSpan(claim, '"the records clerk from 2011,"'), 'the Records Clerk  from 2011');
+  assert.equal(locateSpan(claim, 'the archivist from 2011'), null);
+});
+
+t("Nano's generalisation cannot repeat the detail", () => {
+  assert.equal(safeGeneral('the records clerk from 2011', 'a former employee'), 'a former employee');
+  assert.equal(safeGeneral('the records clerk from 2011', 'a clerk since 2011'), 'a person with inside knowledge');
+  assert.equal(safeGeneral('the Panama City records clerk', 'someone in Panama'), 'a person with inside knowledge');
+  assert.equal(safeGeneral('the clerk', 'a very long description of a person'), 'a person with inside knowledge');
+});
+
+t('the web search never sees a protected person, and never searches a claim about one', () => {
+  assert.equal(
+    searchable('According to [SOURCE_A], the Panama City office locked its doors for good on 31 January 2018.'),
+    'The Panama City office locked its doors for good on 31 January 2018.',
+  );
+  assert.equal(searchable('[SOURCE_A] says that 40 boxes left on 29 January 2018.'), '40 boxes left on 29 January 2018.');
+  assert.equal(searchable('The boxes left on 29 January 2018, said [SOURCE_A].'), 'The boxes left on 29 January 2018');
+  assert.equal(searchable('[SOURCE_A] worked at the firm until the end.'), null);
+  assert.equal(searchable('The office paid [PERSON_2] a bonus in 2017.'), null);
 });
 
 console.log(`${pass} passed`);
