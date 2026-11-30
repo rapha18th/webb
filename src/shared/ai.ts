@@ -77,7 +77,41 @@ export async function warmNano(onProgress?: (p: number) => void) {
   s.destroy?.();
 }
 
+/** Models that may run on Nano. The SDK keeps each one's last session alive; on a small GPU they pile up. */
+const DEVICE_MODELS: GenerativeModel[] = [];
+
+function freeSessions() {
+  for (const m of DEVICE_MODELS) {
+    const ad = (m as any).chromeAdapter;
+    try {
+      ad?.oldSession?.destroy?.();
+    } catch {}
+    if (ad) ad.oldSession = undefined;
+  }
+}
+
+/** One on-device call at a time, with every idle Nano session freed before and after. */
+let deviceQueue: Promise<unknown> = Promise.resolve();
+function onDevice<T>(f: () => Promise<T>): Promise<T> {
+  const next = deviceQueue.then(async () => {
+    freeSessions();
+    try {
+      return await f();
+    } finally {
+      freeSessions();
+    }
+  });
+  deviceQueue = next.catch(() => {});
+  return next;
+}
+
 function model(mode: InferenceMode, think: 'LOW' | 'HIGH', schema?: ObjectSchema, jsonSchema?: object, tools?: Tool[]): GenerativeModel {
+  const m = makeModel(mode, think, schema, jsonSchema, tools);
+  if (mode !== InferenceMode.ONLY_IN_CLOUD) DEVICE_MODELS.push(m);
+  return m;
+}
+
+function makeModel(mode: InferenceMode, think: 'LOW' | 'HIGH', schema?: ObjectSchema, jsonSchema?: object, tools?: Tool[]): GenerativeModel {
   return getGenerativeModel(ai, {
     mode,
     onDeviceParams: {
@@ -119,7 +153,8 @@ async function run<T>(m: GenerativeModel, prompt: string, parse: (s: string) => 
   const t0 = performance.now();
   let r;
   try {
-    r = await within(retry(() => m.generateContent(prompt)), fallback ? 45000 : 180000);
+    const call = () => within(retry(() => m.generateContent(prompt)), fallback ? 120000 : 240000);
+    r = await (DEVICE_MODELS.includes(m) ? onDevice(call) : call());
   } catch (e) {
     if (!fallback) throw e;
     r = await within(retry(() => fallback.generateContent(prompt)), 120000);
@@ -182,7 +217,7 @@ Return JSON only.
 
 TITLE: ${title}
 PAGE:
-${text.slice(0, 5000)}`;
+${text.slice(0, 3500)}`;
 }
 
 const localExtract = model(InferenceMode.ONLY_ON_DEVICE, 'LOW', undefined, EXTRACT_JSON);
@@ -284,15 +319,15 @@ const STRIKE_JSON = {
 const localStrike = model(InferenceMode.ONLY_ON_DEVICE, 'LOW', undefined, STRIKE_JSON);
 
 export function strikePrompt(claims: { id: string; text: string }[]) {
-  return `You protect a confidential source. Names are already hidden as tokens like [SOURCE_A].
-A description can still identify the source: a job title or role, how long they worked somewhere, a team or room, their age, a relative, or an event only they witnessed.
-For each claim, copy every such phrase EXACTLY as written into "span", and give a vague replacement in "general".
-Keep company names, places, dates, amounts and public facts. Do not strike them.
+  return `You protect a confidential source. Their name is handled separately; do not strike names.
+A description of the source can still identify them: their job title or role, the team or room they worked in, how long they worked there, their age, a relative, or something only they could have seen.
+For each claim, copy every such description of the source EXACTLY as written into "span" (the whole phrase), and give a short vague replacement in "general".
+Never strike what the claim is about: organisations, offices, places, dates, amounts and events stay exactly as written.
 
-Example claim n1: "[SOURCE_A], the night-shift dispatcher since 2009, saw the trucks leave."
-Example output: {"strikes":[{"id":"n1","span":"the night-shift dispatcher since 2009","general":"a staff member"}]}
+Example claim n1: "Ana Ruiz, the night-shift dispatcher at the Lagos depot since 2009, saw the trucks leave the Lagos depot on 4 May 2015."
+Example output: {"strikes":[{"id":"n1","span":"the night-shift dispatcher at the Lagos depot since 2009","general":"a staff member"}]}
 
-Example claim n2: "Acme Ltd filed its accounts on 3 May 2017."
+Example claim n2: "The Lagos depot closed on 4 May 2015."
 Example output: {"strikes":[]}
 
 Claims:

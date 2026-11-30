@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lock, lockTrait, locateSpan, safeGeneral, urlCarries, searchable, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
+import { lock, lockTrait, locateSpan, safeGeneral, urlCarries, searchable, strikeByRule, scrubArc, scrubText, preflight, rehydrate, isProtectedUrl, AirlockBreach } from '../src/shared/airlock.ts';
 import type { Arc, VaultEntry } from '../src/shared/types.ts';
 
 let pass = 0;
@@ -166,6 +166,25 @@ t('the web search never sees a protected person, and never searches a claim abou
   assert.equal(searchable('The boxes left on 29 January 2018, said [SOURCE_A].'), 'The boxes left on 29 January 2018');
   assert.equal(searchable('[SOURCE_A] worked at the firm until the end.'), null);
   assert.equal(searchable('The office paid [PERSON_2] a bonus in 2017.'), null);
+});
+
+t('code strikes tenure in claims about the source, whatever Nano missed', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Lucia Arbelaez', 'source');
+  lockTrait(v, 'Lucia Arbelaez worked in the records room of the Panama City office', 'a staff member');
+  const claim = 'Lucia Arbelaez worked in the records room of the Panama City office from 2011 until the end.';
+  assert.deepEqual(strikeByRule(claim, v), ['from 2011 until the end']);
+  assert.equal(scrubText(claim, v), 'a staff member for some time.');
+  assert.deepEqual(strikeByRule('The office closed on 31 January 2018, after operating since 1977.', v), [], 'claims not about the source keep their dates');
+});
+
+t('Strike never takes names or what the claim is about', () => {
+  const v: VaultEntry[] = [];
+  lock(v, 'Lucia Arbelaez', 'source');
+  assert.equal(lockTrait(v, 'Panama City office', 'a location'), null);
+  assert.equal(lockTrait(v, 'Mossack Fonseca', 'a firm'), null);
+  assert.equal(lockTrait(v, 'Lucia Arbelaez', 'someone'), null);
+  assert.ok(lockTrait(v, 'worked in the records room', 'worked at the firm'));
 });
 
 console.log(`${pass} passed`);

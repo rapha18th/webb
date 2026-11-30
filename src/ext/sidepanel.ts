@@ -1,7 +1,7 @@
 import '../shared/style.css';
 import './panel.css';
 import type { Arc, ArcNode, Dossier, Synthesis, VaultEntry } from '../shared/types';
-import { isProtectedUrl, lock, lockTrait, locateSpan, searchable, scrubArc, preflight, rehydrate, scrubText, AirlockBreach } from '../shared/airlock';
+import { isProtectedUrl, lock, lockTrait, locateSpan, searchable, strikeByRule, scrubArc, preflight, rehydrate, scrubText, AirlockBreach } from '../shared/airlock';
 import { extract, synthesize, nanoStatus, warmNano, strike, corroborate, corroboratePrompt, type NanoState } from '../shared/ai';
 import { renderArc, h, brief, fmtTime, rich, searchChips } from '../shared/render';
 import { publish } from '../shared/store';
@@ -377,6 +377,8 @@ async function capture() {
           const t = lockTrait(vault, own, s.general);
           if (t) struck.push({ span: own, general: t.general ?? '' });
         }
+        // code backs up Nano: tenure in a claim about the source is struck by rule
+        for (const z of fresh) for (const span of strikeByRule(z.text, vault)) struck.push({ span, general: 'for some time' });
         if (!sr.value.length) for (const z of fresh) z.hold = 'Nano struck nothing on this page. Read it before clearing.';
         const held = fresh.filter(z => z.hold).length;
         strikeNote = `${struck.length ? ` · struck ${struck.length}` : ''}${held ? ` · ${held} held for review` : ''}`;
@@ -488,12 +490,18 @@ async function pool<T, R>(items: T[], n: number, f: (x: T) => Promise<R>): Promi
   return out;
 }
 
+/** True when, with only names aliased, the claim is still about an event rather than a protected person. */
+function aboutEvent(n: ArcNode) {
+  const namesOnly = vault.filter(v => v.kind !== 'trait').map(v => ({ ...v }));
+  return !!searchable(scrubText(n.text, namesOnly));
+}
+
 /** Claims that rest on a protected source and have not been checked yet. */
 function needsCheck() {
   const prot = new Set(arc.sources.filter(s => s.protected).map(s => s.id));
   return arc.nodes
     .filter(n => prot.has(n.sourceId) && n.kind !== 'deadend' && !n.check && !n.hold && !n.checkErr)
-    .filter(n => searchable(scrubText(n.text, vault)))
+    .filter(n => aboutEvent(n) && searchable(scrubText(n.text, vault)))
     .slice(0, 5);
 }
 
@@ -515,6 +523,8 @@ async function checkNodes(nodes: ArcNode[]) {
       async n => {
         // the search sees the event, never the person: attribution is dropped, and claims about a protected
         // person are not searched at all, since that would be an attempt to find out who they are
+        // judged with names only: a struck description still points at the person it replaced
+        if (!aboutEvent(n)) return { n, err: 'About a protected person, so Webb does not search it.' };
         const claim = searchable(scrubText(n.text, vault));
         if (!claim) return { n, err: 'About a protected person, so Webb does not search it.' };
         const d = n.date ? scrubText(n.date, vault) : undefined;

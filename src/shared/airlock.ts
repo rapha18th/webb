@@ -98,17 +98,50 @@ export function locateSpan(claim: string, span: string): string | null {
 }
 
 /**
+ * Strike removes descriptions of a person. Names are the vault's job, and a bare proper-noun phrase
+ * ("Panama City office", "Mossack Fonseca") is what the claim is about, so neither is accepted as a trait.
+ */
+export function worthStriking(span: string, vault: VaultEntry[]): boolean {
+  const s = span.trim();
+  if (vault.some(v => (v.kind === 'source' || v.kind === 'person') && v.real.toLowerCase() === s.toLowerCase())) return false;
+  const words = s.split(/\s+/);
+  const ORG = /^(office|offices|branch|headquarters|hq|bank|company|firm|group|ltd|inc|llc|sa|plc|ministry|department|agency)$/i;
+  const proper = words.every((w, i) => /^\p{Lu}/u.test(w) || (i === words.length - 1 && ORG.test(w)) || /^(of|de|la|and|&)$/i.test(w));
+  return !proper;
+}
+
+/**
  * Lock a description that could identify a source ("the records clerk since 2011"). It leaves the device as its
  * generalisation ("a former employee"), and preflight treats the original exactly like a name.
  */
 export function lockTrait(vault: VaultEntry[], span: string, general: string): VaultEntry | null {
   const clean = span.trim();
-  if (clean.length < 6) return null;
+  if (clean.length < 6 || !worthStriking(clean, vault)) return null;
   const hit = vault.find(v => v.real.toLowerCase() === clean.toLowerCase());
   if (hit) return hit;
   const e: VaultEntry = { real: clean, alias: nextAlias(vault, 'trait'), kind: 'trait', general: safeGeneral(clean, general) };
   vault.push(e);
   return e;
+}
+
+/** Tenure ("from 2011 until the end", "since 2009") narrows who a source can be. */
+const TENURE = /\b(?:from|since|between)\s+(?:(?:early|mid|late)\s+)?(?:19|20)\d{2}(?:\s+(?:until|till|to|and)\s+(?:the\s+end|(?:early|mid|late)\s+)?(?:(?:19|20)\d{2}|[a-z]+)?)?/gi;
+
+/**
+ * Code backs up Nano. In a protected claim about a vaulted person, tenure phrases are struck by rule, whatever
+ * Nano proposed. Returns the phrases it locked.
+ */
+export function strikeByRule(claim: string, vault: VaultEntry[]): string[] {
+  const people = vault.filter(v => v.kind === 'source' || v.kind === 'person');
+  const traits = vault.filter(v => v.kind === 'trait');
+  const lower = claim.toLowerCase();
+  const about =
+    people.some(v => needles(v).some(n => new RegExp(`(?<![\\p{L}\\p{N}])${pattern(n.toLowerCase())}(?![\\p{L}\\p{N}])`, 'u').test(lower))) ||
+    traits.some(t => lower.includes(t.real.toLowerCase()));
+  if (!about) return [];
+  const out: string[] = [];
+  for (const m of claim.match(TENURE) ?? []) if (lockTrait(vault, m.trim(), 'for some time')) out.push(m.trim());
+  return out;
 }
 
 /** Traits first (whole), then contact details, then names. Mutates vault for new contacts. */
